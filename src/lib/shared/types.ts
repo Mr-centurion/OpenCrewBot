@@ -32,6 +32,10 @@ export interface Bot {
   emoji: string;
   color: string;
   model: string;
+  /** Legacy bots normalize to Nebius, preserving the old model ID behavior. */
+  modelProvider?: string;
+  /** Ordered failover candidates tried after the primary model errors. */
+  modelFallbacks?: Array<{ providerId: string; modelId: string }>;
   tools: BotTools;
   /** Connection ids this bot may use: `composio:<toolkit>` or `mcp:<serverId>`. */
   connections: string[];
@@ -108,7 +112,8 @@ export interface ChatMessage {
   status: MessageStatus;
   parts: Part[];
   model?: string;
-  usage?: { input: number; output: number; costUsd: number | null };
+  modelProvider?: string;
+  usage?: { input: number; output: number; costUsd: number | null; costKind: "estimate" | "unknown" };
   route?: RouteNote;
   error?: string;
 }
@@ -124,6 +129,7 @@ export interface ModelOption {
   id: string;
   label: string;
   provider: string;
+  modelProvider?: string;
   context: number;
   tools: boolean;
   reasoning: boolean;
@@ -135,7 +141,7 @@ export interface ModelOption {
 
 export interface AppStatus {
   mock: boolean;
-  keys: { nebius: boolean; tavily: boolean; jev: boolean; browserbase: boolean; composio: boolean };
+  keys: { nebius: boolean; openAICompatible?: boolean; tavily: boolean; jev: boolean; browserbase: boolean; composio: boolean };
   dataDir: string;
 }
 

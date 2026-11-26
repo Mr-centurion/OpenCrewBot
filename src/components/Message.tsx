@@ -330,7 +330,7 @@ export function MessageItem({ message, bot, showAuthor }: { message: ChatMessage
         {message.usage && (message.usage.input > 0 || message.usage.output > 0) && (
           <span title={`${message.usage.input} in · ${message.usage.output} out`}>{formatTokens(message.usage.input + message.usage.output)} tokens</span>
         )}
-        {cost && <span>{cost}</span>}
+        {message.usage && (message.usage.costKind === "estimate" ? <span title="Estimated from model catalog pricing">{cost} est.</span> : <span>cost unknown</span>)}
       </div>
     </div>
   );

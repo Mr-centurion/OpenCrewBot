@@ -5,7 +5,7 @@ import { ArrowUpRight } from "lucide-react";
 import { useApp } from "./OpenCrewBotApp";
 import { Drawer } from "./ui";
 
-function KeyRow({ name, envVar, ok, what, href }: { name: string; envVar: string; ok: boolean; what: string; href: string }) {
+function KeyRow({ name, envVar, ok, what, href }: { name: string; envVar: string; ok: boolean; what: string; href?: string }) {
   return (
     <li className="px-4 py-3.5">
       <div className="flex items-center justify-between gap-3">
@@ -18,9 +18,7 @@ function KeyRow({ name, envVar, ok, what, href }: { name: string; envVar: string
       <p className="mt-1 text-[13px] leading-snug text-mute">{what}</p>
       <div className="mt-2 flex items-center justify-between gap-2">
         <code className="rounded-md bg-raised-2 px-1.5 py-0.5 font-mono text-[12px] text-mute">{envVar}</code>
-        <a className="inline-flex items-center gap-0.5 text-[12.5px] text-mute hover:text-ink" href={href} target="_blank" rel="noopener noreferrer">
-          Get a key <ArrowUpRight size={13} />
-        </a>
+        {href && <a className="inline-flex items-center gap-0.5 text-[12.5px] text-mute hover:text-ink" href={href} target="_blank" rel="noopener noreferrer">Get a key <ArrowUpRight size={13} /></a>}
       </div>
     </li>
   );
@@ -42,9 +40,10 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
             name="Nebius Token Factory"
             envVar="NEBIUS_API_KEY"
             ok={Boolean(status?.keys.nebius)}
-            what="The open-source models every bot runs on. Without it, bots use a scripted mock model."
+            what="Nebius Token Factory model access."
             href="https://tokenfactory.nebius.com"
           />
+          <KeyRow name="OpenAI-compatible endpoint" envVar="OPENAI_COMPATIBLE_BASE_URL" ok={Boolean(status?.keys.openAICompatible)} what="Local or hosted OpenAI-compatible chat API. Set OPENAI_COMPATIBLE_API_KEY too when the endpoint requires authentication." />
           <KeyRow name="Tavily" envVar="TAVILY_API_KEY" ok={Boolean(status?.keys.tavily)} what="Web search, page reading and site crawls." href="https://app.tavily.com" />
           <KeyRow
             name="Browserbase"

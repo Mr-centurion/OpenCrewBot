@@ -18,29 +18,29 @@ const SUGGESTIONS: { tag: string; why: string; ids: string[] }[] = [
   { tag: "Strongest", why: "Hard research, planning and code", ids: ["Qwen/Qwen3.5-397B-A17B", "deepseek-ai/DeepSeek-V4-Pro", "zai-org/GLM-5.3"] },
 ];
 
-function ModelDialog({ value, onPick, onClose }: { value: string; onPick: (id: string) => void; onClose: () => void }) {
+function ModelDialog({ value, provider, onPick, onProviderChange, onClose }: { value: string; provider: string; onPick: (id: string) => void; onProviderChange: (id: string) => void; onClose: () => void }) {
   const { state, dispatch, toast } = useApp();
   const [query, setQuery] = useState("");
   const [toolsOnly, setToolsOnly] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [active, setActive] = useState(0);
   const listRef = useRef<HTMLUListElement>(null);
-  const live = state.models.some((m) => m.live);
+  const live = state.models.some((m) => m.live && (m.modelProvider ?? "nebius") === provider);
 
   const suggestions = useMemo(
     () =>
-      SUGGESTIONS.map((s) => ({ ...s, model: s.ids.map((id) => state.models.find((m) => m.id === id)).find(Boolean) })).filter(
+      SUGGESTIONS.map((s) => ({ ...s, model: s.ids.map((id) => state.models.find((m) => m.id === id && (m.modelProvider ?? "nebius") === provider)).find(Boolean) })).filter(
         (s): s is (typeof SUGGESTIONS)[number] & { model: ModelOption } => Boolean(s.model),
       ),
-    [state.models],
+    [state.models, provider],
   );
 
   const models = useMemo(() => {
     const q = query.trim().toLowerCase();
     return state.models
-      .filter((m) => (!toolsOnly || m.tools) && (!q || `${m.id} ${m.label} ${m.provider}`.toLowerCase().includes(q)))
+      .filter((m) => (m.modelProvider ?? "nebius") === provider && (!toolsOnly || m.tools) && (!q || `${m.id} ${m.label} ${m.provider}`.toLowerCase().includes(q)))
       .sort((a, b) => a.provider.localeCompare(b.provider) || a.label.localeCompare(b.label));
-  }, [state.models, query, toolsOnly]);
+  }, [state.models, query, toolsOnly, provider]);
 
   // Keep the keyboard-highlighted row in view.
   useEffect(() => {
@@ -62,6 +62,13 @@ function ModelDialog({ value, onPick, onClose }: { value: string; onPick: (id: s
   return (
     <Drawer title="Choose a model" onClose={onClose}>
       <div className="sticky top-0 z-10 -mx-5 bg-side px-5 pt-1 pb-3">
+        <label className="mb-2 block text-[12px] text-mute">
+          Provider
+          <select value={provider} onChange={(e) => { onProviderChange(e.target.value); setActive(0); }} className="ml-2 rounded-lg bg-raised px-2 py-1 text-ink">
+            <option value="nebius">Nebius Token Factory</option>
+            <option value="openai-compatible">OpenAI-compatible endpoint</option>
+          </select>
+        </label>
         <div className="flex items-center gap-2">
           <label className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-full bg-raised px-3.5 ring-1 ring-line focus-within:ring-2 focus-within:ring-accent">
             <Search size={15} className="shrink-0 text-faint" aria-hidden />
@@ -92,7 +99,7 @@ function ModelDialog({ value, onPick, onClose }: { value: string; onPick: (id: s
             type="button"
             onClick={refresh}
             disabled={refreshing}
-            title="Refresh from Nebius Token Factory"
+            title="Refresh model catalogs"
             aria-label="Refresh model list"
             className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-raised text-mute ring-1 ring-line hover:text-ink disabled:opacity-50"
           >
@@ -175,7 +182,7 @@ function ModelDialog({ value, onPick, onClose }: { value: string; onPick: (id: s
       <p className="mt-4 flex items-start gap-1.5 text-[12px] leading-snug text-faint">
         <Sparkles size={13} className="mt-px shrink-0" />
         <span>
-          {live ? `Live from Nebius Token Factory. Prices are $ in / out per 1M tokens. ` : "Built-in list. Add NEBIUS_API_KEY for the live catalog. "}
+          {live ? `${provider === "nebius" ? "Live from Nebius Token Factory" : "Live from the configured endpoint"}. Prices are per 1M tokens; missing prices are unknown. ` : provider === "nebius" ? "Built-in Nebius list. Add NEBIUS_API_KEY for the live catalog. " : "Configure OPENAI_COMPATIBLE_BASE_URL to list endpoint models. Pricing is unknown unless provided by that service. "}
           Auto routing, where Jev picks a model per message, is coming soon.
         </span>
       </p>
@@ -184,10 +191,10 @@ function ModelDialog({ value, onPick, onClose }: { value: string; onPick: (id: s
 }
 
 /** The current model as a compact row; Change opens the chooser. */
-export function ModelPicker({ value, onChange, disabled }: { value: string; onChange: (id: string) => void; disabled?: boolean }) {
+export function ModelPicker({ value, provider = "nebius", onChange, onProviderChange, disabled }: { value: string; provider?: string; onChange: (id: string) => void; onProviderChange: (id: string) => void; disabled?: boolean }) {
   const { state } = useApp();
   const [open, setOpen] = useState(false);
-  const current = state.models.find((m) => m.id === value);
+  const current = state.models.find((m) => m.id === value && (m.modelProvider ?? "nebius") === provider);
 
   return (
     <>
@@ -204,7 +211,8 @@ export function ModelPicker({ value, onChange, disabled }: { value: string; onCh
               ? [current.provider, `${formatContext(current.context)} context`, current.inputPerM !== null && `${price(current.inputPerM)} / ${price(current.outputPerM)} per 1M`]
                   .filter(Boolean)
                   .join(" · ")
-              : "Not in the current catalog"}
+              : provider === "openai-compatible" ? "Custom endpoint model" : "Not in the current catalog"}
+            {current && current.inputPerM === null && <span className="text-warn"> · pricing unknown</span>}
           </span>
         </span>
         <span className="shrink-0 rounded-full bg-raised-2 px-3 py-1 text-[12.5px] font-medium text-ink">Change</span>
@@ -215,7 +223,9 @@ export function ModelPicker({ value, onChange, disabled }: { value: string; onCh
       {open && (
         <ModelDialog
           value={value}
+          provider={provider}
           onClose={() => setOpen(false)}
+          onProviderChange={onProviderChange}
           onPick={(id) => {
             setOpen(false);
             onChange(id);

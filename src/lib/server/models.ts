@@ -2,6 +2,7 @@
 // Mastra's model router uses) keeps the picker useful before a key is added;
 // with NEBIUS_API_KEY set, the live Token Factory list decides what's available.
 import type { ModelOption } from "@/lib/shared/types";
+import { modelProviders, setNebiusCatalog } from "./model-provider";
 
 export const DEFAULT_MODEL = "MiniMaxAI/MiniMax-M3";
 
@@ -34,7 +35,7 @@ function label(id: string): string {
 }
 
 function fromRow([id, context, tools, reasoning, vision, inPerM, outPerM]: Row, live = false): ModelOption {
-  return { id, label: label(id), provider: id.split("/")[0], context, tools, reasoning, vision, inputPerM: inPerM, outputPerM: outPerM, live };
+  return { id, label: label(id), provider: id.split("/")[0], modelProvider: "nebius", context, tools, reasoning, vision, inputPerM: inPerM, outputPerM: outPerM, live };
 }
 
 const staticOptions = STATIC.map((r) => fromRow(r));
@@ -78,6 +79,7 @@ async function fetchLive(): Promise<ModelOption[] | null> {
         id: m.id,
         label: name ?? base?.label ?? label(m.id),
         provider: m.id.split("/")[0],
+        modelProvider: "nebius",
         context: m.context_length ?? base?.context ?? 0,
         tools: features ? features.has("tools") : (base?.tools ?? false),
         reasoning: features ? features.has("reasoning") : (base?.reasoning ?? false),
@@ -94,7 +96,7 @@ async function fetchLive(): Promise<ModelOption[] | null> {
 }
 
 /** The catalog, live from Token Factory when a key is set. `fresh` skips the 10-minute cache. */
-export async function listModels(fresh = false): Promise<ModelOption[]> {
+async function listNebiusModels(fresh = false): Promise<ModelOption[]> {
   const cached = g.__opencrewbotModels;
   if (!fresh && cached && Date.now() - cached.at < LIVE_TTL_MS) return cached.options;
   const live = await fetchLive();
@@ -103,8 +105,16 @@ export async function listModels(fresh = false): Promise<ModelOption[]> {
   return options;
 }
 
-export async function findModel(id: string): Promise<ModelOption | undefined> {
-  return (await listModels()).find((m) => m.id === id) ?? staticOptions.find((m) => m.id === id);
+setNebiusCatalog((fresh) => listNebiusModels(fresh));
+
+export async function listModels(fresh = false): Promise<ModelOption[]> {
+  const lists = await Promise.all(modelProviders.map((provider) => provider.listModels(fresh)));
+  return lists.flat().sort((a, b) => Number(b.tools) - Number(a.tools) || a.modelProvider!.localeCompare(b.modelProvider!) || a.id.localeCompare(b.id));
+}
+
+export async function findModel(id: string, providerId = "nebius"): Promise<ModelOption | undefined> {
+  return (await listModels()).find((m) => m.id === id && (m.modelProvider ?? "nebius") === providerId)
+    ?? staticOptions.find((m) => m.id === id && providerId === "nebius");
 }
 
 export function costUsd(model: ModelOption | undefined, input: number, output: number): number | null {

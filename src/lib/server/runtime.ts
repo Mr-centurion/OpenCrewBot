@@ -11,9 +11,11 @@ import { randomUUID } from "node:crypto";
 import type { Bot, ChatMessage, ConversationId, Part, RouteNote } from "@/lib/shared/types";
 import { MASTRA_DB_URL, OWNER_ID, isMock } from "./config";
 import { conversationGeneration, getBot, saveMessage, writeAuditEntry } from "./db";
+import { writeModelUsage } from "./db";
 import { publish } from "./bus";
 import { costUsd, findModel } from "./models";
 import { createMockModel } from "./mock-model";
+import { resolveAgentModel } from "./model-provider";
 import { announceLiveView, createSession, releaseSession } from "./browserbase";
 import { buildConnectorTools, connectionsVersion } from "./connectors";
 import { systemPrompt } from "./prompt";
@@ -70,6 +72,8 @@ async function signatureOf(bot: Bot): Promise<string> {
   // Connections are, along with a version that bumps when any app or server changes.
   return JSON.stringify({
     tools: bot.tools,
+    modelProvider: bot.modelProvider ?? "nebius",
+    modelFallbacks: bot.modelFallbacks ?? [],
     approval: bot.permissionLevel ?? "ask-first",
     connections: bot.connections,
     connectionsVersion: bot.connections.length ? await connectionsVersion() : 0,
@@ -82,7 +86,7 @@ async function signatureOf(bot: Bot): Promise<string> {
 async function createBrowser(bot: Bot): Promise<MastraBrowser | undefined> {
   if (!bot.tools.browser) return undefined;
   const { AgentBrowser } = await import("@mastra/agent-browser");
-  const model = isMock() ? undefined : await findModel(bot.model);
+  const model = isMock() ? undefined : await findModel(bot.model, bot.modelProvider ?? "nebius");
   return new AgentBrowser({
     cdpUrl: () => createSession(bot.id),
     scope: "shared",
@@ -103,7 +107,7 @@ async function buildRuntime(bot: Bot): Promise<BotRuntime> {
     id: `bot-${bot.id}`,
     name: bot.name,
     instructions: () => systemPrompt(holder.bot, capabilities, builtIn.instructions),
-    model: isMock() ? createMockModel(bot.name) : () => `nebius/${holder.bot.model}`,
+    model: () => resolveAgentModel(holder.bot, isMock()),
     tools: { ...connectors.tools, ...builtIn.tools },
     memory,
   });
@@ -217,11 +221,24 @@ class TurnFolder {
   private toolPart = new Map<string, number>();
   private input = 0;
   private output = 0;
+  private botId: string;
+  private conversationId: ConversationId;
+  private primaryProviderId: string;
+  private modelSelections: Array<{ providerId: string; modelId: string }>;
+  private hasFallbacks: boolean;
+  private usageWrites: Promise<void>[] = [];
+  private estimatedCost = 0;
+  private pricingKnown = true;
   private resolveDone!: (m: ChatMessage) => void;
   readonly done = new Promise<ChatMessage>((r) => (this.resolveDone = r));
   finished = false;
 
   constructor(conversationId: ConversationId, bot: Bot, route?: RouteNote) {
+    this.botId = bot.id;
+    this.conversationId = conversationId;
+    this.primaryProviderId = isMock() ? "mock" : (bot.modelProvider ?? "nebius");
+    this.modelSelections = [{ providerId: this.primaryProviderId, modelId: bot.model }, ...(bot.modelFallbacks ?? [])];
+    this.hasFallbacks = !isMock() && Boolean(bot.modelFallbacks?.length);
     this.message = {
       id: randomUUID(),
       conversationId,
@@ -231,6 +248,7 @@ class TurnFolder {
       status: "streaming",
       parts: [],
       model: isMock() ? "mock" : bot.model,
+      modelProvider: isMock() ? "mock" : (bot.modelProvider ?? "nebius"),
       route,
     };
   }
@@ -318,12 +336,38 @@ class TurnFolder {
       }
       case "usage_update": {
         const u = event.usage as { promptTokens?: number; completionTokens?: number };
-        this.input += u.promptTokens ?? 0;
-        this.output += u.completionTokens ?? 0;
+        const input = u.promptTokens ?? 0;
+        const output = u.completionTokens ?? 0;
+        this.input += input;
+        this.output += output;
+        const raw = (event.usage as { raw?: any }).raw;
+        const identified = raw?.modelId ?? raw?.model ?? raw?.response?.modelId ?? raw?.response?.model;
+        const selectedId = typeof identified === "string" ? identified : undefined;
+        const namesProvider = selectedId?.startsWith("nebius/") || selectedId?.startsWith("openai-compatible/");
+        const namedProviderId = namesProvider ? selectedId!.slice(0, selectedId!.indexOf("/")) : undefined;
+        const namedModelId = namesProvider ? selectedId!.slice(selectedId!.indexOf("/") + 1) : undefined;
+        const matches = selectedId && !namesProvider ? this.modelSelections.filter((candidate) => candidate.modelId === selectedId) : [];
+        const canAttributeSelection = !this.hasFallbacks || matches.length === 1 || namesProvider;
+        const providerId = namedProviderId ?? (matches.length === 1 ? matches[0].providerId : canAttributeSelection ? this.primaryProviderId : "unknown");
+        const modelId = namedModelId ?? (canAttributeSelection ? selectedId ?? this.message.model ?? "unknown" : "unknown (fallback identity unavailable)");
+        this.message.model = modelId;
+        this.message.modelProvider = providerId;
+        const inputTokens = input;
+        const outputTokens = output;
+        this.usageWrites.push(findModel(modelId, providerId).then((model) => {
+          const callCost = costUsd(model, inputTokens, outputTokens);
+          if (callCost === null) this.pricingKnown = false;
+          else this.estimatedCost += callCost;
+          return writeModelUsage({
+            id: randomUUID(), timestamp: new Date().toISOString(), botId: this.botId, conversationId: this.conversationId,
+            providerId, modelId, inputTokens, outputTokens, estimatedCostUsd: callCost,
+          });
+        }));
         break;
       }
       case "error": {
-        this.message.error = event.error?.message || "The model returned an error.";
+        const detail = event.error?.message || "The model returned an error.";
+        this.message.error = this.hasFallbacks ? `All configured model candidates failed. ${detail}` : detail;
         break;
       }
       case "agent_end": {
@@ -346,6 +390,7 @@ class TurnFolder {
   async finish(status: ChatMessage["status"], error?: string) {
     if (this.finished) return;
     this.finished = true;
+    await Promise.allSettled(this.usageWrites);
     if (error) this.message.error = error;
     if (this.message.error && status === "done" && !this.message.parts.some((p) => p.kind === "text" && p.text.trim())) {
       status = "error";
@@ -356,12 +401,8 @@ class TurnFolder {
         p.status = status === "stopped" ? "denied" : "error";
       }
     }
-    if (this.message.model !== "mock") {
-      const model = await findModel(this.message.model ?? "");
-      this.message.usage = { input: this.input, output: this.output, costUsd: costUsd(model, this.input, this.output) };
-    } else {
-      this.message.usage = { input: this.input, output: this.output, costUsd: null };
-    }
+    const knownEstimate = this.pricingKnown && this.usageWrites.length > 0 ? this.estimatedCost : null;
+    this.message.usage = { input: this.input, output: this.output, costUsd: knownEstimate, costKind: knownEstimate === null ? "unknown" : "estimate" };
     await saveMessage(this.message);
     publish({ type: "message", message: this.message });
     this.resolveDone(this.message);

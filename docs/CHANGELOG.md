@@ -10,3 +10,5 @@
 - Added Vitest and `npm test`; added a focused central permission gate with explicit tool metadata, safe ask-first bot defaults, SQLite permission audit records, and redaction.
 - Routed built-in tool and connector tool execution through the permission gate while preserving Mastra approval responses.
 - Added permission policy tests covering denial, approval, limits, allowlists, unknown tools, audit writes, and secret redaction.
+- Added provider-neutral model selection for Nebius and OpenAI-compatible endpoints, per-bot provider/fallback configuration, native ordered model fallback, and SQLite per-call usage estimates with explicit unknown pricing.
+- Kept no-key behavior on the scripted MOCK model and documented endpoint environment variables and current live-verification limits.

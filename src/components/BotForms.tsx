@@ -20,6 +20,7 @@ function blankBot(defaultModel: string): BotInput {
     emoji: "",
     color: BOT_COLORS[Math.floor(Math.random() * BOT_COLORS.length)],
     model: defaultModel,
+    modelProvider: "nebius",
     tools: { webSearch: true, memory: true, codeMode: false, browser: false, askUser: true },
     approval: "ask",
     pinned: false,
@@ -150,9 +151,18 @@ export function BotForm({ bot, onDone }: { bot?: Bot; onDone?: (bot: Bot) => voi
         {/* Not a <label>: the picker holds buttons and its own search field. */}
         <div>
           <span className="mb-1.5 block text-[12.5px] font-medium text-mute">Model</span>
-          <ModelPicker value={form.model} onChange={(id) => set("model", id)} />
+          <ModelPicker
+            value={form.model}
+            provider={form.modelProvider ?? "nebius"}
+            onProviderChange={(providerId) => {
+              set("modelProvider", providerId);
+              const first = state.models.find((model) => (model.modelProvider ?? "nebius") === providerId);
+              if (first) set("model", first.id);
+            }}
+            onChange={(id) => set("model", id)}
+          />
           <span className="mt-1.5 block text-[12px] leading-snug text-faint">
-            {state.status?.mock ? "Mock mode: replies come from a scripted model until NEBIUS_API_KEY is set." : "Open-source models on Nebius Token Factory."}
+            {state.status?.mock ? "MOCK mode: replies come from a scripted model until a live model provider is configured." : `Provider: ${form.modelProvider ?? "nebius"}.`}
           </span>
         </div>
 

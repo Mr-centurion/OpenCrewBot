@@ -11,7 +11,7 @@ import type { AuditEntry } from "./permissions";
 const g = globalThis as unknown as { __opencrewbotDb?: { url: string; schema?: number; client: Promise<Client> } };
 
 /** Bump when a table is added, so a hot-reloaded server re-runs the CREATE statements. */
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 async function open(): Promise<Client> {
   const db = createClient({ url: APP_DB_URL });
@@ -43,6 +43,18 @@ async function open(): Promise<Client> {
         outcome TEXT NOT NULL,
         conversation TEXT NOT NULL,
         args_summary TEXT NOT NULL
+      )`,
+      `CREATE TABLE IF NOT EXISTS model_usage (
+        id TEXT PRIMARY KEY,
+        timestamp TEXT NOT NULL,
+        bot_id TEXT NOT NULL,
+        conversation_id TEXT NOT NULL,
+        provider_id TEXT NOT NULL,
+        model_id TEXT NOT NULL,
+        input_tokens INTEGER NOT NULL,
+        output_tokens INTEGER NOT NULL,
+        estimated_cost_usd REAL,
+        cost_known INTEGER NOT NULL
       )`,
     ],
     "write",
@@ -83,6 +95,8 @@ function normalizeBot(raw: Bot): Bot {
     ...raw,
     connections: raw.connections ?? [],
     permissionLevel: raw.permissionLevel ?? "ask-first",
+    modelProvider: raw.modelProvider ?? "nebius",
+    modelFallbacks: raw.modelFallbacks ?? [],
   };
 }
 
@@ -111,6 +125,25 @@ export async function writeAuditEntry(entry: AuditEntry): Promise<void> {
     sql: `INSERT INTO permission_audit (timestamp, actor, bot, tool, decision, approver, outcome, conversation, args_summary)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     args: [entry.timestamp, entry.actor, entry.bot, entry.tool, entry.decision, entry.approver, entry.outcome, entry.conversation, entry.argsSummary],
+  });
+}
+
+export async function writeModelUsage(entry: {
+  id: string; timestamp: string; botId: string; conversationId: string; providerId: string; modelId: string;
+  inputTokens: number; outputTokens: number; estimatedCostUsd: number | null;
+}): Promise<void> {
+  await insertModelUsage(await db(), entry);
+}
+
+export async function insertModelUsage(client: Client, entry: {
+  id: string; timestamp: string; botId: string; conversationId: string; providerId: string; modelId: string;
+  inputTokens: number; outputTokens: number; estimatedCostUsd: number | null;
+}): Promise<void> {
+  await client.execute({
+    sql: `INSERT INTO model_usage (id, timestamp, bot_id, conversation_id, provider_id, model_id, input_tokens, output_tokens, estimated_cost_usd, cost_known)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    args: [entry.id, entry.timestamp, entry.botId, entry.conversationId, entry.providerId, entry.modelId,
+      entry.inputTokens, entry.outputTokens, entry.estimatedCostUsd, entry.estimatedCostUsd === null ? 0 : 1],
   });
 }
 

@@ -177,7 +177,7 @@ function SidebarFooter() {
   const { state, setPanel } = useApp();
   const status = state.status;
   const missing = status ? Object.values(status.keys).filter((on) => !on).length : 0;
-  const settingsHint = status?.mock ? "Settings · mock mode until NEBIUS_API_KEY is set" : missing ? `Settings · ${missing} key${missing === 1 ? "" : "s"} not set` : "Settings";
+  const settingsHint = status?.mock ? "Settings · MOCK mode until a live model provider is configured" : missing ? `Settings · ${missing} key${missing === 1 ? "" : "s"} not set` : "Settings";
   return (
     <div className="flex items-center gap-1 border-t border-line px-3 py-3">
       <a
@@ -185,9 +185,9 @@ function SidebarFooter() {
         target="_blank"
         rel="noopener noreferrer"
         className="flex h-10 min-w-0 shrink items-center gap-2 rounded-xl px-3 ring-1 ring-line transition-colors hover:bg-hover hover:ring-line-strong"
-        title="Models by Nebius Token Factory"
+        title="Nebius Token Factory model catalog"
       >
-        <span className="shrink-0 text-[10px] font-semibold tracking-[0.08em] text-faint uppercase">Powered by</span>
+        <span className="shrink-0 text-[10px] font-semibold tracking-[0.08em] text-faint uppercase">Nebius models</span>
         <NebiusLogo height={14} className="shrink-0" />
       </a>
       <IconButton label="Connections" onClick={() => setPanel({ kind: "connections" })} className="ml-auto">

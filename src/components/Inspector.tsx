@@ -156,6 +156,16 @@ function BotDetails({ bot }: { bot: Bot }) {
       toast(error instanceof Error ? error.message : "Couldn't switch the model.");
     }
   };
+  const switchProvider = async (providerId: string) => {
+    if (providerId === (bot.modelProvider ?? "nebius")) return;
+    try {
+      const modelId = state.models.find((model) => (model.modelProvider ?? "nebius") === providerId)?.id ?? bot.model;
+      await api.updateBot(bot.id, { modelProvider: providerId, model: modelId });
+      toast(`${bot.name} now uses ${state.models.find((model) => model.id === modelId && model.modelProvider === providerId)?.label ?? modelId} via ${providerId}.`);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "Couldn't switch the model provider.");
+    }
+  };
   const tools = (Object.keys(TOOL_LABELS) as (keyof Bot["tools"])[]).filter((k) => bot.tools[k]);
 
   if (editing) {
@@ -180,8 +190,8 @@ function BotDetails({ bot }: { bot: Bot }) {
       </Card>
       <section>
         <h3 className="mb-1.5 px-1 text-[12.5px] font-medium text-faint">Default model</h3>
-        <ModelPicker value={bot.model} onChange={switchModel} />
-        {state.status?.mock && <p className="mt-1.5 px-1 text-[12px] text-faint">Mock mode: replies use a scripted model until NEBIUS_API_KEY is set.</p>}
+        <ModelPicker value={bot.model} provider={bot.modelProvider ?? "nebius"} onProviderChange={switchProvider} onChange={switchModel} />
+        {state.status?.mock && <p className="mt-1.5 px-1 text-[12px] text-faint">MOCK mode: replies use a scripted model until a model provider is configured.</p>}
       </section>
       <Card title="Tools">
         {tools.length ? (

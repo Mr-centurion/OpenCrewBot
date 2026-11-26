@@ -19,3 +19,12 @@
 - **Reason:** The old name heuristic could classify an unknown action as safe. A single wrapper can enforce policy and persist redacted audit outcomes while preserving the existing approval route and buttons.
 - **Migration:** Old bot rows normalize to `permissionLevel: "ask-first"`; legacy `approval: "full"` does not silently grant the broader new policy. Audit records are append-only in SQLite.
 - **Constraint:** Controlled policy defaults to an empty explicit allowlist and three actions per run unless configured. The current runtime does not yet provide durable per-run action counters; controlled actions therefore require approval until the task engine supplies that count.
+
+## 2026-11-26: Route model selection through provider adapters
+
+- **Decision:** Add `ModelProvider` adapters for Nebius Token Factory and an OpenAI-compatible chat endpoint. Keep legacy bot model IDs by normalizing missing provider IDs to `nebius`; preserve scripted MOCK mode when no live endpoint is configured.
+- **Fallback:** Use Mastra's native ordered model fallback configuration so stream parts, tool calls, and provider errors retain the existing runtime path. Give each candidate a stable provider/model ID for usage attribution.
+- **Usage:** Persist one SQLite usage row per model usage event. Cost is an estimate from known catalog prices; when price is missing or model attribution is unavailable, store `NULL` and label cost unknown.
+- **Reason:** This removes provider construction from `buildRuntime` while keeping model routing compatible with the existing AgentController.
+- **Scope note:** `db.ts`, `BotForms.tsx`, and `Message.tsx` are included because the requested SQLite usage record, per-bot provider selection, and visible estimate label cannot be completed through the planned file list alone.
+- **Constraint:** Live Nebius/OpenAI-compatible endpoint calls were not verified in this session. When Mastra does not expose a fallback model ID in usage metadata, the record explicitly uses an unknown identity rather than assuming the primary answered.
