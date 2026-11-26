@@ -31,7 +31,7 @@ export function systemPrompt(bot: Bot, capabilities: string[], toolInstructions:
       [
         "## Your memory (MEMORY.md)",
         "These are your own notes from earlier conversations. Use them; don't recite them.",
-        "Save durable facts with memory_add (preferences, decisions, ongoing projects). Fix or remove stale lines with memory_edit. Never store passwords or keys.",
+        "Save durable facts with memory_add only when you can state why they should be kept. Use memory_read to load a room or project file when given its scope and id. Fix or remove stale lines with memory_edit. Never store passwords or keys.",
         "",
         text || "(empty so far)",
         truncated ? "\n(MEMORY.md is longer than this; older lines are cut off. Tidy it with memory_edit.)" : "",

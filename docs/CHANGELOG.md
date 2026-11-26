@@ -12,3 +12,5 @@
 - Added permission policy tests covering denial, approval, limits, allowlists, unknown tools, audit writes, and secret redaction.
 - Added provider-neutral model selection for Nebius and OpenAI-compatible endpoints, per-bot provider/fallback configuration, native ordered model fallback, and SQLite per-call usage estimates with explicit unknown pricing.
 - Kept no-key behavior on the scripted MOCK model and documented endpoint environment variables and current live-verification limits.
+- Added provenance-formatted Markdown memory entries with required reasons, field redaction, and agent, room, project, user-preference, and decision scopes while preserving the existing per-agent MEMORY.md path and legacy lines.
+- Added fresh scoped memory reads for prompts, the API, and agent memory tools; gated agent memory tool calls through `executeGated`; added persistent-store, redaction, scope, and provenance tests.

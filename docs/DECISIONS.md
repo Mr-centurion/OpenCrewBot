@@ -28,3 +28,11 @@
 - **Reason:** This removes provider construction from `buildRuntime` while keeping model routing compatible with the existing AgentController.
 - **Scope note:** `db.ts`, `BotForms.tsx`, and `Message.tsx` are included because the requested SQLite usage record, per-bot provider selection, and visible estimate label cannot be completed through the planned file list alone.
 - **Constraint:** Live Nebius/OpenAI-compatible endpoint calls were not verified in this session. When Mastra does not expose a fallback model ID in usage metadata, the record explicitly uses an unknown identity rather than assuming the primary answered.
+
+## 2026-11-26: Keep memory file-backed and add provenance without rewriting legacy notes
+
+- **Decision:** Preserve `data/workspaces/<botId>/MEMORY.md` as the default agent memory. Add independent Markdown files for room, project, user-preference, and decision scopes. Format new entries with date, author, fact, reason, and task id; leave existing Markdown lines untouched.
+- **Decision:** Redact secrets from all new provenance fields and from complete Markdown writes, require a reason for agent additions, and route the memory tools through the existing `executeGated` wrapper.
+- **Prompt behavior:** Read files afresh whenever `systemPrompt` is built. Include the agent file plus global user-preference and decision files; room and project files are readable/writable by explicit scope because the current prompt builder has no room/project context to infer safely.
+- **Reason:** Plain files preserve user editability and survive process restarts without a separate memory database or cache invalidation protocol.
+- **Constraint:** The existing editor remains focused on the per-agent file. Scope selection is available through the memory API and tools; room/project context is not automatically injected into prompts until runtime provides those identifiers.

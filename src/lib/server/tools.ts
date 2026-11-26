@@ -7,7 +7,7 @@ import { createTavilyCrawlTool, createTavilyExtractTool, createTavilySearchTool 
 import { QuickJsCodeModeTransport } from "@mastra/quickjs";
 import { z } from "zod";
 import type { Bot, Source } from "@/lib/shared/types";
-import { appendMemory, editMemory } from "./memory-files";
+import { appendMemory, editMemory, readMemory, type MemoryScope } from "./memory-files";
 import { publish } from "./bus";
 import { keys } from "./config";
 import { mcpServerNames } from "./connectors";
@@ -18,6 +18,7 @@ export const CODE_MODE_TOOL = "execute_typescript";
 const BUILTIN_METADATA: Record<string, ToolMetadata> = {
   memory_add: { category: "edit", sensitive: true, external: false },
   memory_edit: { category: "edit", sensitive: true, external: false },
+  memory_read: { category: "read", sensitive: false, external: false },
   web_search: { category: "mcp", sensitive: false, external: true },
   read_page: { category: "mcp", sensitive: false, external: true },
   crawl_site: { category: "mcp", sensitive: false, external: true },
@@ -63,17 +64,27 @@ export function gateToolset(tools: ToolsInput, bot: Bot): ToolsInput {
 }
 
 function memoryTools(botId: string): ToolsInput {
+  const scopes = ["agent", "room", "project", "user-preferences", "decisions"] as const;
+  const scopeFields = {
+    scope: z.enum(scopes).default("agent").describe("Memory file scope. Defaults to this agent's existing MEMORY.md."),
+    scopeId: z.string().optional().describe("Required for room or project scope."),
+  };
+  const validateScope = <T extends { scope: MemoryScope; scopeId?: string }>(input: T) =>
+    (input.scope === "room" || input.scope === "project") ? Boolean(input.scopeId?.trim()) : true;
+  const target = (scope: MemoryScope, scopeId?: string) => ({ scope, scopeId });
   return {
     memory_add: createTool({
       id: "memory_add",
       description:
-        "Save one durable fact to your MEMORY.md (a preference, a decision, something about the person or your ongoing work). One short line per call.",
+        "Save one durable fact to a plain Markdown memory file. Include a clear reason for saving it. One short line per call.",
       inputSchema: z.object({
         note: z.string().min(1).describe("The fact, as one short sentence."),
+        reason: z.string().trim().min(1).describe("Why this fact should be retained."),
         section: z.string().optional().describe("Optional heading to file it under, e.g. 'About the person' or 'Projects'."),
-      }),
-      execute: async ({ note, section }) => {
-        appendMemory(botId, note, section);
+        ...scopeFields,
+      }).refine(validateScope, "room and project scopes require a scopeId"),
+      execute: async ({ note, reason, section, scope, scopeId }) => {
+        appendMemory(botId, note, reason, { ...target(scope, scopeId), section, author: "agent" });
         publish({ type: "memory-changed", botId });
         return { saved: true };
       },
@@ -82,12 +93,18 @@ function memoryTools(botId: string): ToolsInput {
       id: "memory_edit",
       description:
         "Fix or remove a line in your MEMORY.md. `find` must match the current text exactly once; use an empty `replace` to delete it.",
-      inputSchema: z.object({ find: z.string().min(1), replace: z.string() }),
-      execute: async ({ find, replace }) => {
-        const result = editMemory(botId, find, replace);
+      inputSchema: z.object({ find: z.string().min(1), replace: z.string(), ...scopeFields }).refine(validateScope, "room and project scopes require a scopeId"),
+      execute: async ({ find, replace, scope, scopeId }) => {
+        const result = editMemory(botId, find, replace, target(scope, scopeId));
         if (result.ok) publish({ type: "memory-changed", botId });
         return result;
       },
+    }),
+    memory_read: createTool({
+      id: "memory_read",
+      description: "Read the current contents of an agent, room, project, user-preferences, or decisions Markdown memory file. Room and project require scopeId.",
+      inputSchema: z.object({ ...scopeFields }).refine(validateScope, "room and project scopes require a scopeId"),
+      execute: async ({ scope, scopeId }) => ({ content: readMemory(botId, target(scope, scopeId)) }),
     }),
   };
 }
