@@ -1,6 +1,12 @@
 // Types shared by the server and the browser. Everything here is plain JSON.
 
 export type ApprovalMode = "ask" | "full";
+export type PermissionLevel = "ask-first" | "controlled" | "full";
+export interface PermissionPolicyConfig {
+  allowedToolIds?: string[];
+  deniedToolIds?: string[];
+  maxActionsPerRun?: number;
+}
 
 export interface BotTools {
   /** Tavily search, extract and crawl. */
@@ -30,6 +36,9 @@ export interface Bot {
   /** Connection ids this bot may use: `composio:<toolkit>` or `mcp:<serverId>`. */
   connections: string[];
   approval: ApprovalMode;
+  /** Defaults to ask-first when loading bots saved before this field existed. */
+  permissionLevel?: PermissionLevel;
+  permissionPolicy?: PermissionPolicyConfig;
   pinned: boolean;
   createdAt: string;
 }

@@ -7,6 +7,7 @@ import { getSetting, setSetting } from "./db";
 import { publish } from "./bus";
 import { listServers, mcpTools } from "./mcp-servers";
 import { keys } from "./config";
+import { consumeApproval, executeGated, registerToolMetadata, type BotPolicy } from "./permissions";
 
 const VERSION_KEY = "connections.version";
 
@@ -65,5 +66,33 @@ export async function buildConnectorTools(bot: Bot, clientId: string): Promise<C
     for (const e of result.errors) capabilities.push(`Couldn't connect to ${e}. Say so if asked.`);
   }
 
-  return { tools, capabilities, close };
+  const policy: BotPolicy = {
+    permissionLevel: bot.permissionLevel ?? "ask-first",
+    registeredToolIds: [],
+    allowedToolIds: bot.permissionPolicy?.allowedToolIds ?? [],
+    deniedToolIds: bot.permissionPolicy?.deniedToolIds ?? [],
+    maxActionsPerRun: bot.permissionPolicy?.maxActionsPerRun ?? 3,
+    actionsUsed: bot.permissionPolicy?.maxActionsPerRun ?? 3,
+  };
+  for (const id of Object.keys(tools)) {
+    // Metadata is assigned at connector load time from connector origin and
+    // declared action identity; arbitrary/unregistered tools remain denied.
+    const lookup = id === "COMPOSIO_SEARCH_TOOLS" || id === "COMPOSIO_GET_TOOL_SCHEMAS";
+    registerToolMetadata(id, { category: lookup ? "read" : id.startsWith("mcp_") ? "mcp" : "execute", sensitive: !lookup, external: true });
+    policy.registeredToolIds = [...policy.registeredToolIds, id];
+  }
+  const gated: ToolsInput = {};
+  for (const [id, value] of Object.entries(tools)) {
+    const tool = value as any;
+    if (typeof tool?.execute !== "function") { gated[id] = value; continue; }
+    const metadata = id === "COMPOSIO_SEARCH_TOOLS" || id === "COMPOSIO_GET_TOOL_SCHEMAS"
+      ? { category: "read", sensitive: false, external: true }
+      : { category: id.startsWith("mcp_") ? "mcp" : "execute", sensitive: true, external: true };
+    gated[id] = { ...tool, execute: (args: unknown, context: any) => executeGated({
+      actor: "agent", botId: bot.id, conversationId: String(context?.agent?.threadId ?? "unknown"),
+      toolId: id, category: metadata.category, argsSummary: JSON.stringify(args), sensitive: metadata.sensitive, external: metadata.external,
+      approved: consumeApproval(context?.agent?.toolCallId),
+    }, () => tool.execute(args, context), policy) } as any;
+  }
+  return { tools: gated, capabilities, close };
 }

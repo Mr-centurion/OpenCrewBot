@@ -11,8 +11,56 @@ import { appendMemory, editMemory } from "./memory-files";
 import { publish } from "./bus";
 import { keys } from "./config";
 import { mcpServerNames } from "./connectors";
+import { consumeApproval, executeGated, registerToolMetadata, registeredToolMetadata, type BotPolicy, type ToolMetadata } from "./permissions";
 
 export const CODE_MODE_TOOL = "execute_typescript";
+
+const BUILTIN_METADATA: Record<string, ToolMetadata> = {
+  memory_add: { category: "edit", sensitive: true, external: false },
+  memory_edit: { category: "edit", sensitive: true, external: false },
+  web_search: { category: "mcp", sensitive: false, external: true },
+  read_page: { category: "mcp", sensitive: false, external: true },
+  crawl_site: { category: "mcp", sensitive: false, external: true },
+  execute_typescript: { category: "execute", sensitive: true, external: false },
+  ask_user: { category: "read", sensitive: false, external: false },
+  browser_goto: { category: "execute", sensitive: true, external: true },
+  browser_snapshot: { category: "read", sensitive: false, external: true },
+  browser_click: { category: "execute", sensitive: true, external: true },
+  browser_type: { category: "execute", sensitive: true, external: true },
+  browser_scroll: { category: "read", sensitive: false, external: true },
+  browser_wait: { category: "read", sensitive: false, external: true },
+  browser_tabs: { category: "read", sensitive: false, external: true },
+  browser_screenshot: { category: "read", sensitive: false, external: true },
+  browser_close: { category: "execute", sensitive: true, external: true },
+};
+for (const [id, metadata] of Object.entries(BUILTIN_METADATA)) registerToolMetadata(id, metadata);
+
+export function gateToolset(tools: ToolsInput, bot: Bot): ToolsInput {
+  const policy: BotPolicy = {
+    permissionLevel: bot.permissionLevel ?? "ask-first",
+    registeredToolIds: Object.keys(tools).filter((id) => Boolean(registeredToolMetadata(id))),
+    allowedToolIds: bot.permissionPolicy?.allowedToolIds ?? Object.keys(tools).filter((id) => {
+      const metadata = registeredToolMetadata(id); return metadata && !metadata.sensitive;
+    }),
+    deniedToolIds: bot.permissionPolicy?.deniedToolIds ?? [],
+    maxActionsPerRun: bot.permissionPolicy?.maxActionsPerRun ?? 3,
+    // Until the durable task engine supplies a trustworthy run counter, fail
+    // closed and require approval for controlled actions.
+    actionsUsed: bot.permissionPolicy?.maxActionsPerRun ?? 3,
+  };
+  const gated: ToolsInput = {};
+  for (const [id, value] of Object.entries(tools)) {
+    const tool = value as any;
+    const metadata = registeredToolMetadata(id);
+    if (!metadata || typeof tool?.execute !== "function") { gated[id] = value; continue; }
+    gated[id] = { ...tool, execute: (args: unknown, context: any) => executeGated({
+      actor: "agent", botId: bot.id, conversationId: String(context?.agent?.threadId ?? "unknown"),
+      toolId: id, category: metadata.category, argsSummary: JSON.stringify(args), sensitive: metadata.sensitive, external: metadata.external,
+      approved: consumeApproval(context?.agent?.toolCallId),
+    }, () => tool.execute(args, context), policy) } as any;
+  }
+  return gated;
+}
 
 function memoryTools(botId: string): ToolsInput {
   return {
@@ -78,7 +126,7 @@ export function buildTools(bot: Bot): BotToolset {
   if (bot.tools.codeMode) {
     // The program runs in a QuickJS (WebAssembly) isolate with no filesystem or
     // network; its only reach is the tools passed here, bridged back to the host.
-    const reachable = { ...tools };
+    const reachable = gateToolset({ ...tools }, bot);
     const codeMode = createCodeMode({ tools: reachable, timeout: 60_000 }, new QuickJsCodeModeTransport({ memoryLimitMb: 128 }));
     tools[CODE_MODE_TOOL] = codeMode.tool;
     instructions.push(codeMode.instructions);
@@ -93,30 +141,12 @@ export function buildTools(bot: Bot): BotToolset {
   } else if (bot.tools.browser) {
     capabilities.push("The browser is switched on for you, but no Browserbase key is set yet, so browsing will fail. Say so if asked.");
   }
-  return { tools, instructions, capabilities };
+  return { tools: gateToolset(tools, bot), instructions, capabilities };
 }
 
-/** Which approval policy a tool falls under. Read and memory tools never ask;
- * acting in the browser does, unless the bot has Full access. */
-/** MCP tool names that only look things up. A heuristic over the tool's own name:
- * anything that doesn't read clearly as a lookup asks first. */
-const READ_ONLY_VERB = /^(get|list|search|read|fetch|find|view|show|describe|lookup|query)(_|$)/;
-
 export function toolCategory(toolName: string): ToolCategory | null {
-  if (["web_search", "read_page", "crawl_site", "ask_user", CODE_MODE_TOOL].includes(toolName)) return "read";
-  // Composio: looking up actions is free; running them ("multi execute", the remote workbench) asks.
-  if (toolName.startsWith("COMPOSIO_")) {
-    return /SEARCH_TOOLS|GET_TOOL_SCHEMAS|MANAGE_CONNECTIONS/.test(toolName) ? "read" : "mcp";
-  }
-  if (toolName.startsWith("mcp_")) {
-    const action = toolName.split("_").slice(2).join("_");
-    return READ_ONLY_VERB.test(action) ? "read" : "mcp";
-  }
-  if (toolName.startsWith("memory_")) return "edit";
-  if (toolName.startsWith("browser_")) {
-    return /snapshot|screenshot|scroll|wait|tabs|close|get_|read|extract|console/.test(toolName) ? "read" : "execute";
-  }
-  return "other";
+  const metadata = BUILTIN_METADATA[toolName];
+  return (metadata?.category as ToolCategory | undefined) ?? null;
 }
 
 // ── how tool calls look in chat ─────────────────────────────────────────

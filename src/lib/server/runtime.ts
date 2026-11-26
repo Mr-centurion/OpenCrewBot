@@ -10,7 +10,7 @@ import { Memory } from "@mastra/memory";
 import { randomUUID } from "node:crypto";
 import type { Bot, ChatMessage, ConversationId, Part, RouteNote } from "@/lib/shared/types";
 import { MASTRA_DB_URL, OWNER_ID, isMock } from "./config";
-import { conversationGeneration, getBot, saveMessage } from "./db";
+import { conversationGeneration, getBot, saveMessage, writeAuditEntry } from "./db";
 import { publish } from "./bus";
 import { costUsd, findModel } from "./models";
 import { createMockModel } from "./mock-model";
@@ -18,6 +18,7 @@ import { announceLiveView, createSession, releaseSession } from "./browserbase";
 import { buildConnectorTools, connectionsVersion } from "./connectors";
 import { systemPrompt } from "./prompt";
 import { buildTools, toolCategory, toolLabel, toolPreview, toolSources } from "./tools";
+import { evaluate, recordApproval, registeredTools, type BotPolicy } from "./permissions";
 
 // ── shared state that must survive Next.js hot reloads ─────────────────
 
@@ -69,7 +70,7 @@ async function signatureOf(bot: Bot): Promise<string> {
   // Connections are, along with a version that bumps when any app or server changes.
   return JSON.stringify({
     tools: bot.tools,
-    approval: bot.approval,
+    approval: bot.permissionLevel ?? "ask-first",
     connections: bot.connections,
     connectionsVersion: bot.connections.length ? await connectionsVersion() : 0,
     mock: isMock(),
@@ -166,11 +167,23 @@ async function sessionFor(bot: Bot, conversationId: ConversationId): Promise<Ses
   if (cached && cached.thread.getId() === threadId) return cached;
   const session = await runtime.controller.createSession({ resourceId: OWNER_ID, scope: conversationId, threadId });
   await session.permissions.setForCategory({ category: "read", policy: "allow" });
-  await session.permissions.setForCategory({ category: "edit", policy: "allow" });
-  await session.permissions.setForCategory({ category: "other", policy: "allow" });
-  // Connected apps and MCP servers act on real accounts: ask first unless the bot has full access.
-  await session.permissions.setForCategory({ category: "mcp", policy: bot.approval === "full" ? "allow" : "ask" });
-  await session.permissions.setForCategory({ category: "execute", policy: bot.approval === "full" ? "allow" : "ask" });
+  await session.permissions.setForCategory({ category: "other", policy: "deny" });
+  await session.permissions.setForCategory({ category: "edit", policy: "deny" });
+  await session.permissions.setForCategory({ category: "mcp", policy: "deny" });
+  await session.permissions.setForCategory({ category: "execute", policy: "deny" });
+  const permissionPolicy: BotPolicy = {
+    permissionLevel: bot.permissionLevel ?? "ask-first",
+    registeredToolIds: registeredTools().map(([id]) => id),
+    allowedToolIds: bot.permissionPolicy?.allowedToolIds ?? [],
+    deniedToolIds: bot.permissionPolicy?.deniedToolIds ?? [],
+    maxActionsPerRun: bot.permissionPolicy?.maxActionsPerRun ?? 3,
+    actionsUsed: 0,
+  };
+  for (const [toolId, metadata] of registeredTools()) {
+    const decision = evaluate({ actor: "agent", botId: bot.id, conversationId, toolId,
+      category: metadata.category, argsSummary: "{}", sensitive: metadata.sensitive, external: metadata.external }, permissionPolicy);
+    await session.permissions.setForTool({ toolName: toolId, policy: decision.decision === "allow" ? "allow" : decision.decision === "deny" ? "deny" : "ask" });
+  }
   state.sessions.set(k, session);
   return session;
 }
@@ -412,6 +425,11 @@ async function executeTurn({ bot, conversationId, content, route }: TurnRequest)
 export async function respondToApproval(conversationId: ConversationId, botId: string, toolCallId: string, approve: boolean) {
   const session = state.sessions.get(key(conversationId, botId));
   if (!session) throw new Error("That request is no longer waiting. The bot may have restarted.");
+  recordApproval(toolCallId, approve);
+  const part = state.folders.get(key(conversationId, botId))?.message.parts.find((p) => p.kind === "tool" && p.toolCallId === toolCallId);
+  await writeAuditEntry({ timestamp: new Date().toISOString(), actor: "user", bot: botId,
+    tool: part?.kind === "tool" ? part.name : "unknown", decision: approve ? "allow" : "deny",
+    approver: OWNER_ID, outcome: approve ? "approved" : "rejected", conversation: conversationId, argsSummary: "{}" });
   await session.respondToToolApproval({ toolCallId, decision: approve ? "approve" : "decline" });
 }
 

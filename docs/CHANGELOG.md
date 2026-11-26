@@ -1,0 +1,12 @@
+# Changelog
+
+## 2026-11-26
+
+- Added project guidance for extending OpenCrewBot into 2.0 while preserving the existing architecture, MIT license, and attribution.
+- Recorded audited repository facts and current LIVE/MOCK behavior; documented permission-gate, task-persistence, provider, and memory provenance gaps as follow-up work.
+- No application code or runtime behavior changed in this entry.
+# 2026-11-26
+
+- Added Vitest and `npm test`; added a focused central permission gate with explicit tool metadata, safe ask-first bot defaults, SQLite permission audit records, and redaction.
+- Routed built-in tool and connector tool execution through the permission gate while preserving Mastra approval responses.
+- Added permission policy tests covering denial, approval, limits, allowlists, unknown tools, audit writes, and secret redaction.

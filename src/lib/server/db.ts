@@ -3,6 +3,7 @@
 import { createClient, type Client } from "@libsql/client";
 import { APP_DB_URL } from "./config";
 import type { Bot, ChatMessage, ConversationId, Room } from "@/lib/shared/types";
+import type { AuditEntry } from "./permissions";
 
 // Cached across hot reloads, together with the file it points at, so a
 // changed database path opens a fresh connection instead of reusing one
@@ -10,7 +11,7 @@ import type { Bot, ChatMessage, ConversationId, Room } from "@/lib/shared/types"
 const g = globalThis as unknown as { __opencrewbotDb?: { url: string; schema?: number; client: Promise<Client> } };
 
 /** Bump when a table is added, so a hot-reloaded server re-runs the CREATE statements. */
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 
 async function open(): Promise<Client> {
   const db = createClient({ url: APP_DB_URL });
@@ -30,6 +31,18 @@ async function open(): Promise<Client> {
         id TEXT PRIMARY KEY,
         generation INTEGER NOT NULL DEFAULT 0,
         last_read_at TEXT
+      )`,
+      `CREATE TABLE IF NOT EXISTS permission_audit (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        timestamp TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        bot TEXT NOT NULL,
+        tool TEXT NOT NULL,
+        decision TEXT NOT NULL,
+        approver TEXT,
+        outcome TEXT NOT NULL,
+        conversation TEXT NOT NULL,
+        args_summary TEXT NOT NULL
       )`,
     ],
     "write",
@@ -69,6 +82,7 @@ function normalizeBot(raw: Bot): Bot {
   return {
     ...raw,
     connections: raw.connections ?? [],
+    permissionLevel: raw.permissionLevel ?? "ask-first",
   };
 }
 
@@ -85,9 +99,18 @@ export async function getBot(id: string): Promise<Bot | null> {
 }
 
 export async function saveBot(bot: Bot): Promise<void> {
+  const normalized = normalizeBot(bot);
   await (await db()).execute({
     sql: "INSERT INTO bots (id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data",
-    args: [bot.id, JSON.stringify(bot)],
+    args: [bot.id, JSON.stringify(normalized)],
+  });
+}
+
+export async function writeAuditEntry(entry: AuditEntry): Promise<void> {
+  await (await db()).execute({
+    sql: `INSERT INTO permission_audit (timestamp, actor, bot, tool, decision, approver, outcome, conversation, args_summary)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    args: [entry.timestamp, entry.actor, entry.bot, entry.tool, entry.decision, entry.approver, entry.outcome, entry.conversation, entry.argsSummary],
   });
 }
 
