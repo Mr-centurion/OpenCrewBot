@@ -11,7 +11,7 @@ import { appendMemory, editMemory, readMemory, type MemoryScope } from "./memory
 import { publish } from "./bus";
 import { keys } from "./config";
 import { mcpServerNames } from "./connectors";
-import { consumeApproval, executeGated, registerToolMetadata, registeredToolMetadata, type BotPolicy, type ToolMetadata } from "./permissions";
+import { registerToolMetadata, registeredToolMetadata, registeredTools, wrapTool, type BotPolicy, type ToolMetadata } from "./permissions";
 
 export const CODE_MODE_TOOL = "execute_typescript";
 
@@ -33,13 +33,20 @@ const BUILTIN_METADATA: Record<string, ToolMetadata> = {
   browser_tabs: { category: "read", sensitive: false, external: true },
   browser_screenshot: { category: "read", sensitive: false, external: true },
   browser_close: { category: "execute", sensitive: true, external: true },
+  browser_press: { category: "execute", sensitive: true, external: true },
+  browser_select: { category: "execute", sensitive: true, external: true },
+  browser_hover: { category: "execute", sensitive: true, external: true },
+  browser_back: { category: "execute", sensitive: true, external: true },
+  browser_dialog: { category: "execute", sensitive: true, external: true },
+  browser_drag: { category: "execute", sensitive: true, external: true },
+  browser_evaluate: { category: "execute", sensitive: true, external: true },
 };
 for (const [id, metadata] of Object.entries(BUILTIN_METADATA)) registerToolMetadata(id, metadata);
 
 export function gateToolset(tools: ToolsInput, bot: Bot): ToolsInput {
   const policy: BotPolicy = {
     permissionLevel: bot.permissionLevel ?? "ask-first",
-    registeredToolIds: Object.keys(tools).filter((id) => Boolean(registeredToolMetadata(id))),
+    registeredToolIds: registeredTools().map(([id]) => id),
     allowedToolIds: bot.permissionPolicy?.allowedToolIds ?? Object.keys(tools).filter((id) => {
       const metadata = registeredToolMetadata(id); return metadata && !metadata.sensitive;
     }),
@@ -51,16 +58,14 @@ export function gateToolset(tools: ToolsInput, bot: Bot): ToolsInput {
   };
   const gated: ToolsInput = {};
   for (const [id, value] of Object.entries(tools)) {
-    const tool = value as any;
     const metadata = registeredToolMetadata(id);
-    if (!metadata || typeof tool?.execute !== "function") { gated[id] = value; continue; }
-    gated[id] = { ...tool, execute: (args: unknown, context: any) => executeGated({
-      actor: "agent", botId: bot.id, conversationId: String(context?.agent?.threadId ?? "unknown"),
-      toolId: id, category: metadata.category, argsSummary: JSON.stringify(args), sensitive: metadata.sensitive, external: metadata.external,
-      approved: consumeApproval(context?.agent?.toolCallId),
-    }, () => tool.execute(args, context), policy) } as any;
+    gated[id] = wrapTool(id, value as any, metadata, policy, { botId: bot.id }) as any;
   }
   return gated;
+}
+
+export function browserToolMetadata(): Record<string, ToolMetadata> {
+  return Object.fromEntries(Object.entries(BUILTIN_METADATA).filter(([id]) => id.startsWith("browser_")));
 }
 
 function memoryTools(botId: string): ToolsInput {

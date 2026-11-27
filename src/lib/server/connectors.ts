@@ -7,7 +7,7 @@ import { getSetting, setSetting } from "./db";
 import { publish } from "./bus";
 import { listServers, mcpTools } from "./mcp-servers";
 import { keys } from "./config";
-import { consumeApproval, executeGated, registerToolMetadata, type BotPolicy } from "./permissions";
+import { registerToolMetadata, wrapTool, type BotPolicy, type ToolMetadata } from "./permissions";
 
 const VERSION_KEY = "connections.version";
 
@@ -37,6 +37,7 @@ export async function buildConnectorTools(bot: Bot, clientId: string): Promise<C
   const composioSlugs = bot.connections.filter((c) => c.startsWith("composio:")).map((c) => c.slice("composio:".length));
   const mcpIds = bot.connections.filter((c) => c.startsWith("mcp:")).map((c) => c.slice("mcp:".length));
   const tools: ToolsInput = {};
+  const mcpToolIds = new Set<string>();
   const capabilities: string[] = [];
   let close = async () => {};
 
@@ -58,6 +59,7 @@ export async function buildConnectorTools(bot: Bot, clientId: string): Promise<C
     for (const s of servers) mcpServerNames.set(s.id, s.name);
     const result = await mcpTools(mcpIds, clientId);
     Object.assign(tools, result.tools);
+    Object.keys(result.tools).forEach((id) => mcpToolIds.add(id));
     close = result.close;
     const names = servers.filter((s) => mcpIds.includes(s.id)).map((s) => s.name);
     if (Object.keys(result.tools).length) {
@@ -78,21 +80,28 @@ export async function buildConnectorTools(bot: Bot, clientId: string): Promise<C
     // Metadata is assigned at connector load time from connector origin and
     // declared action identity; arbitrary/unregistered tools remain denied.
     const lookup = id === "COMPOSIO_SEARCH_TOOLS" || id === "COMPOSIO_GET_TOOL_SCHEMAS";
-    registerToolMetadata(id, { category: lookup ? "read" : id.startsWith("mcp_") ? "mcp" : "execute", sensitive: !lookup, external: true });
-    policy.registeredToolIds = [...policy.registeredToolIds, id];
+    const metadata: ToolMetadata | undefined = mcpToolIds.has(id)
+      ? { category: "mcp", sensitive: true, external: true }
+      : lookup
+        ? { category: "read", sensitive: false, external: true }
+        : id === "COMPOSIO_MULTI_EXECUTE_TOOL"
+          ? { category: "execute", sensitive: true, external: true }
+          : undefined;
+    if (metadata) {
+      registerToolMetadata(id, metadata);
+      policy.registeredToolIds = [...policy.registeredToolIds, id];
+    }
   }
   const gated: ToolsInput = {};
   for (const [id, value] of Object.entries(tools)) {
-    const tool = value as any;
-    if (typeof tool?.execute !== "function") { gated[id] = value; continue; }
-    const metadata = id === "COMPOSIO_SEARCH_TOOLS" || id === "COMPOSIO_GET_TOOL_SCHEMAS"
-      ? { category: "read", sensitive: false, external: true }
-      : { category: id.startsWith("mcp_") ? "mcp" : "execute", sensitive: true, external: true };
-    gated[id] = { ...tool, execute: (args: unknown, context: any) => executeGated({
-      actor: "agent", botId: bot.id, conversationId: String(context?.agent?.threadId ?? "unknown"),
-      toolId: id, category: metadata.category, argsSummary: JSON.stringify(args), sensitive: metadata.sensitive, external: metadata.external,
-      approved: consumeApproval(context?.agent?.toolCallId),
-    }, () => tool.execute(args, context), policy) } as any;
+    const metadata = mcpToolIds.has(id)
+      ? { category: "mcp", sensitive: true, external: true }
+      : id === "COMPOSIO_SEARCH_TOOLS" || id === "COMPOSIO_GET_TOOL_SCHEMAS"
+        ? { category: "read", sensitive: false, external: true }
+        : id === "COMPOSIO_MULTI_EXECUTE_TOOL"
+          ? { category: "execute", sensitive: true, external: true }
+          : undefined;
+    gated[id] = wrapTool(id, value as any, metadata, policy, { botId: bot.id }) as any;
   }
   return { tools: gated, capabilities, close };
 }

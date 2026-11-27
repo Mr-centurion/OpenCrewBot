@@ -20,7 +20,9 @@ import { announceLiveView, createSession, releaseSession } from "./browserbase";
 import { buildConnectorTools, connectionsVersion } from "./connectors";
 import { systemPrompt } from "./prompt";
 import { buildTools, toolCategory, toolLabel, toolPreview, toolSources } from "./tools";
+import { browserToolMetadata, gateToolset } from "./tools";
 import { evaluate, recordApproval, registeredTools, type BotPolicy } from "./permissions";
+import { recordApprovalDecision, registerToolMetadata } from "./permissions";
 
 // ── shared state that must survive Next.js hot reloads ─────────────────
 
@@ -87,14 +89,18 @@ async function createBrowser(bot: Bot): Promise<MastraBrowser | undefined> {
   if (!bot.tools.browser) return undefined;
   const { AgentBrowser } = await import("@mastra/agent-browser");
   const model = isMock() ? undefined : await findModel(bot.model, bot.modelProvider ?? "nebius");
-  return new AgentBrowser({
+  const browser = new AgentBrowser({
     cdpUrl: () => createSession(bot.id),
     scope: "shared",
     onLaunch: () => announceLiveView(bot.id),
     onClose: () => releaseSession(bot.id),
     // A screenshot comes back as an image, which text-only models can't read.
     excludeTools: model?.vision ? [] : ["browser_screenshot"],
-  }) as unknown as MastraBrowser;
+  });
+  for (const [id, metadata] of Object.entries(browserToolMetadata())) registerToolMetadata(id, metadata);
+  const rawGetTools = browser.getTools.bind(browser);
+  browser.getTools = (() => gateToolset(rawGetTools() as any, bot) as any) as typeof browser.getTools;
+  return browser as unknown as MastraBrowser;
 }
 
 async function buildRuntime(bot: Bot): Promise<BotRuntime> {
@@ -126,7 +132,7 @@ async function buildRuntime(bot: Bot): Promise<BotRuntime> {
       "task_complete",
       "task_check",
       "subagent",
-      ...(bot.tools.askUser ? [] : (["ask_user"] as const)),
+      "ask_user",
     ],
   });
   return { signature: await signatureOf(bot), holder, controller, ready: controller.init(), closeConnectors: connectors.close };
@@ -181,7 +187,7 @@ async function sessionFor(bot: Bot, conversationId: ConversationId): Promise<Ses
     allowedToolIds: bot.permissionPolicy?.allowedToolIds ?? [],
     deniedToolIds: bot.permissionPolicy?.deniedToolIds ?? [],
     maxActionsPerRun: bot.permissionPolicy?.maxActionsPerRun ?? 3,
-    actionsUsed: 0,
+    actionsUsed: bot.permissionPolicy?.maxActionsPerRun ?? 3,
   };
   for (const [toolId, metadata] of registeredTools()) {
     const decision = evaluate({ actor: "agent", botId: bot.id, conversationId, toolId,
@@ -466,11 +472,9 @@ async function executeTurn({ bot, conversationId, content, route }: TurnRequest)
 export async function respondToApproval(conversationId: ConversationId, botId: string, toolCallId: string, approve: boolean) {
   const session = state.sessions.get(key(conversationId, botId));
   if (!session) throw new Error("That request is no longer waiting. The bot may have restarted.");
-  recordApproval(toolCallId, approve);
   const part = state.folders.get(key(conversationId, botId))?.message.parts.find((p) => p.kind === "tool" && p.toolCallId === toolCallId);
-  await writeAuditEntry({ timestamp: new Date().toISOString(), actor: "user", bot: botId,
-    tool: part?.kind === "tool" ? part.name : "unknown", decision: approve ? "allow" : "deny",
-    approver: OWNER_ID, outcome: approve ? "approved" : "rejected", conversation: conversationId, argsSummary: "{}" });
+  await recordApprovalDecision({ toolCallId, approved: approve, botId, conversationId,
+    toolId: part?.kind === "tool" ? part.name : "unknown", approver: OWNER_ID });
   await session.respondToToolApproval({ toolCallId, decision: approve ? "approve" : "decline" });
 }
 

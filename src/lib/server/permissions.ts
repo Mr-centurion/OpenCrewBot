@@ -41,9 +41,19 @@ export interface AuditEntry {
 export interface ToolMetadata { category: string; sensitive: boolean; external: boolean }
 const toolMetadata = new Map<string, ToolMetadata>();
 const approvedCalls = new Set<string>();
+const GATED_TOOL = Symbol.for("opencrewbot.permissions.gated-tool");
 export function registerToolMetadata(toolId: string, metadata: ToolMetadata): void { toolMetadata.set(toolId, metadata); }
 export function registeredToolMetadata(toolId: string): ToolMetadata | undefined { return toolMetadata.get(toolId); }
 export function registeredTools(): Array<[string, ToolMetadata]> { return [...toolMetadata.entries()]; }
+export function isGatedTool(tool: unknown): boolean { return Boolean(tool && (tool as Record<PropertyKey, unknown>)[GATED_TOOL]); }
+export function assertAgentToolRegistry(toolsets: readonly Record<string, unknown>[]): string[] {
+  const names = toolsets.flatMap((tools) => Object.entries(tools).map(([id, tool]) => {
+    if (!registeredToolMetadata(id)) throw new Error(`Agent tool ${id} has no permission metadata.`);
+    if (!isGatedTool(tool)) throw new Error(`Agent tool ${id} is not wrapped by executeGated.`);
+    return id;
+  }));
+  return names;
+}
 export function recordApproval(toolCallId: string, approved: boolean): void {
   if (approved) approvedCalls.add(toolCallId); else approvedCalls.delete(toolCallId);
 }
@@ -51,6 +61,45 @@ export function consumeApproval(toolCallId?: string): boolean {
   if (!toolCallId || !approvedCalls.has(toolCallId)) return false;
   approvedCalls.delete(toolCallId);
   return true;
+}
+
+export async function recordApprovalDecision(input: {
+  toolCallId: string; approved: boolean; botId: string; conversationId: string;
+  toolId: string; approver: string; argsSummary?: string;
+}): Promise<void> {
+  recordApproval(input.toolCallId, input.approved);
+  await writeAuditEntry({
+    timestamp: new Date().toISOString(), actor: "user", bot: input.botId, tool: input.toolId,
+    decision: input.approved ? "allow" : "deny", approver: input.approver,
+    outcome: input.approved ? "approved" : "rejected", conversation: input.conversationId,
+    argsSummary: redactSummary(input.argsSummary ?? "{}"),
+  });
+}
+
+export function wrapTool<T extends { execute?: (...args: any[]) => any }>(
+  toolId: string,
+  tool: T,
+  metadata: ToolMetadata | undefined,
+  policy: BotPolicy,
+  identity: { botId: string; conversationId?: string },
+): T {
+  if (isGatedTool(tool)) return tool;
+  const executor = tool.execute;
+  const wrapped = {
+    ...tool,
+    [GATED_TOOL]: true,
+    execute: async (args: unknown, context: any) => executeGated({
+      actor: "agent", botId: identity.botId,
+      conversationId: String(context?.agent?.threadId ?? identity.conversationId ?? "unknown"),
+      toolId, category: metadata?.category ?? "unknown", argsSummary: JSON.stringify(args),
+      sensitive: metadata?.sensitive, external: metadata?.external,
+      approved: consumeApproval(context?.agent?.toolCallId),
+    }, () => {
+      if (!executor) throw new Error(`Tool ${toolId} has no executor.`);
+      return executor.call(tool, args, context);
+    }, policy),
+  };
+  return wrapped as T;
 }
 
 const scrub = (value: unknown): unknown => {

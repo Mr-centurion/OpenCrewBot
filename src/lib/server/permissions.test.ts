@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
-import { evaluate, executeGated, redactSummary, type ActionRequest, type BotPolicy } from "./permissions";
+import { assertAgentToolRegistry, evaluate, executeGated, isGatedTool, redactSummary, registerToolMetadata, type ActionRequest, type BotPolicy } from "./permissions";
+import { browserToolMetadata, buildTools, gateToolset } from "./tools";
+import type { Bot } from "@/lib/shared/types";
 
 const request: ActionRequest = {
   actor: "agent", botId: "bot-1", conversationId: "dm:bot-1", toolId: "send_message",
@@ -51,5 +53,30 @@ describe("central permission gate", () => {
     expect(serialized).not.toContain("sk-1234567890");
     expect(serialized).not.toContain("abcdef");
     expect(redactSummary('{"password":"hunter2"}')).not.toContain("hunter2");
+  });
+
+  it("registers and wraps every built-in, Code Mode, connector, and browser tool supplied to an agent", () => {
+    const bot = {
+      id: "registry-bot", name: "Registry", handle: "registry", title: "", description: "", instructions: "", emoji: "", color: "",
+      model: "mock", tools: { webSearch: false, memory: true, codeMode: true, browser: true, askUser: false },
+      connections: [], approval: "ask", permissionLevel: "ask-first", pinned: false, createdAt: "",
+    } as Bot;
+    const builtins = buildTools(bot).tools as Record<string, unknown>;
+    const browserRaw = Object.fromEntries(Object.keys(browserToolMetadata()).map((id) => [id, { id, execute: vi.fn() }]));
+    const browser = gateToolset(browserRaw as any, bot) as Record<string, unknown>;
+    registerToolMetadata("mcp_registry_lookup", { category: "mcp", sensitive: true, external: true });
+    const connector = gateToolset({ mcp_registry_lookup: { id: "mcp_registry_lookup", execute: vi.fn() } } as any, bot) as Record<string, unknown>;
+    const names = assertAgentToolRegistry([builtins, connector, browser]);
+    expect(names).toEqual(expect.arrayContaining(["memory_add", "memory_edit", "execute_typescript", "mcp_registry_lookup", "browser_goto", "browser_evaluate"]));
+    expect(Object.values(builtins).every(isGatedTool)).toBe(true);
+  });
+
+  it("browser actions require approval under ask-first and rejected actions never reach the executor", async () => {
+    const executor = vi.fn();
+    const browserRequest = { ...request, toolId: "browser_goto", category: "execute", external: true, sensitive: true };
+    const browserPolicy = policy({ registeredToolIds: ["browser_goto"] });
+    expect(evaluate(browserRequest, browserPolicy).decision).toBe("needs-approval");
+    await expect(executeGated(browserRequest, executor, browserPolicy, { approved: false })).rejects.toThrow("needs-approval");
+    expect(executor).toHaveBeenCalledTimes(0);
   });
 });
