@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { formatProvenanceEntry, MarkdownMemoryStore, parseProvenanceEntries } from "./memory-files";
 
 const roots: string[] = [];
@@ -11,7 +11,13 @@ function createStore() {
   return { root, store: new MarkdownMemoryStore(root) };
 }
 
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-11-26T12:00:00Z"));
+});
+
 afterEach(() => {
+  vi.useRealTimers();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
