@@ -14,13 +14,13 @@ const policy = (overrides: Partial<BotPolicy> = {}): BotPolicy => ({
 describe("central permission gate", () => {
   it("denied action never calls its executor", async () => {
     const executor = vi.fn();
-    await expect(executeGated(request, executor, policy({ permissionLevel: "full" }))).rejects.toThrow("deny");
+    await expect(executeGated(request, executor, policy({ permissionLevel: "full" }), { audit: async () => {} })).rejects.toThrow("deny");
     expect(executor).toHaveBeenCalledTimes(0);
   });
 
   it("rejected approval never calls its executor", async () => {
     const executor = vi.fn();
-    await expect(executeGated(request, executor, policy(), { approved: false })).rejects.toThrow("needs-approval");
+    await expect(executeGated(request, executor, policy(), { approved: false, audit: async () => {} })).rejects.toThrow("needs-approval");
     expect(executor).toHaveBeenCalledTimes(0);
   });
 
@@ -76,7 +76,7 @@ describe("central permission gate", () => {
     const browserRequest = { ...request, toolId: "browser_goto", category: "execute", external: true, sensitive: true };
     const browserPolicy = policy({ registeredToolIds: ["browser_goto"] });
     expect(evaluate(browserRequest, browserPolicy).decision).toBe("needs-approval");
-    await expect(executeGated(browserRequest, executor, browserPolicy, { approved: false })).rejects.toThrow("needs-approval");
+    await expect(executeGated(browserRequest, executor, browserPolicy, { approved: false, audit: async () => {} })).rejects.toThrow("needs-approval");
     expect(executor).toHaveBeenCalledTimes(0);
   });
 });

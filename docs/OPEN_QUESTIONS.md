@@ -1,10 +1,7 @@
 # Open questions
 
-These questions are intentionally unresolved. Decide them before implementing the affected behavior.
+## Chief of Staff module (2026-11-28)
 
-1. **Central permission gate:** Should the app own a single wrapper/service that every built-in, Composio, MCP, browser, memory, and code-mode action must pass through, while Mastra continues to execute and persist approval state? Define the rejected-action guarantee and identify every invocation path before implementation.
-2. **Task persistence:** Should workforce tasks live in the existing `data/opencrewbot.db`, Mastra storage, or a new store? Define task transitions, dependency failure/cancellation behavior, and restart recovery before choosing a schema.
-3. **Memory provenance:** What stable line format should record what, when, and why? How should existing dated memory lines be preserved or migrated without silently changing user-edited files?
-4. **LIVE/MOCK UI:** Which surfaces must show the label (model, each tool action, integration status, or all of these), and what exact state qualifies as LIVE when a key exists but a request has not yet succeeded?
-5. **Provider interface:** Which model capabilities must the provider-agnostic interface expose (tool calls, streaming, usage/cost, vision, catalog metadata), and which non-Nebius provider should validate the abstraction?
-6. **Tests:** Which test runner and integration-test boundaries should be adopted? `package.json` currently has no test script, and the initial audit found no test files.
+- Which bot should be the Chief of Staff? Until the app has a Chief role/setting, the planner uses the bot titled `Planning`, otherwise named `Chief of Staff`, otherwise the first bot returned by the store.
+- Should tasks marked `requiresApproval: false` by the planner still wait for approval of the whole plan? New plan tasks currently all remain `pending-approval`, consistent with the goal-level approval endpoint and safe default.
+- Should a revised plan automatically run after the user posts a mid-run instruction, or should its new tasks require a second explicit approval? New tasks currently require approval.

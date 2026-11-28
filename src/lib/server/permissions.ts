@@ -38,9 +38,17 @@ export interface AuditEntry {
   argsSummary: string;
 }
 
+interface TaskExecutionContext {
+  taskId: string;
+  actionsUsed: number;
+  signal: AbortSignal;
+  onActionStarted: (unsafe: boolean) => Promise<void>;
+}
+
 export interface ToolMetadata { category: string; sensitive: boolean; external: boolean }
 const toolMetadata = new Map<string, ToolMetadata>();
 const approvedCalls = new Set<string>();
+const taskContexts = new Map<string, TaskExecutionContext>();
 const GATED_TOOL = Symbol.for("opencrewbot.permissions.gated-tool");
 export function registerToolMetadata(toolId: string, metadata: ToolMetadata): void { toolMetadata.set(toolId, metadata); }
 export function registeredToolMetadata(toolId: string): ToolMetadata | undefined { return toolMetadata.get(toolId); }
@@ -53,6 +61,13 @@ export function assertAgentToolRegistry(toolsets: readonly Record<string, unknow
     return id;
   }));
   return names;
+}
+export function bindTaskExecutionContext(
+  threadId: string,
+  context: Omit<TaskExecutionContext, "actionsUsed"> & { actionsUsed: number },
+): () => void {
+  taskContexts.set(threadId, { ...context });
+  return () => { if (taskContexts.get(threadId)?.taskId === context.taskId) taskContexts.delete(threadId); };
 }
 export function recordApproval(toolCallId: string, approved: boolean): void {
   if (approved) approvedCalls.add(toolCallId); else approvedCalls.delete(toolCallId);
@@ -144,8 +159,17 @@ export function evaluate(request: ActionRequest, botPolicy: BotPolicy): Decision
 }
 
 export async function executeGated<T>(request: ActionRequest, executor: () => Promise<T> | T, policy: BotPolicy, options: { approved?: boolean; approver?: string; audit?: (entry: AuditEntry) => Promise<void> } = {}): Promise<T> {
-  const effectiveRequest = { ...request, argsSummary: redactSummary(request.argsSummary), approved: options.approved ?? request.approved };
-  const result = evaluate(effectiveRequest, policy);
+  const taskContext = taskContexts.get(request.conversationId);
+  const effectiveRequest = {
+    ...request,
+    taskId: request.taskId ?? taskContext?.taskId,
+    argsSummary: redactSummary(request.argsSummary),
+    approved: options.approved ?? request.approved,
+  };
+  const effectivePolicy = taskContext ? { ...policy, actionsUsed: taskContext.actionsUsed } : policy;
+  const result: Decision = taskContext?.signal.aborted
+    ? { decision: "deny", reason: "Task was cancelled." }
+    : evaluate(effectiveRequest, effectivePolicy);
   const audit = options.audit ?? writeAuditEntry;
   const log = async (outcome: string) => audit({
     timestamp: new Date().toISOString(), actor: request.actor, bot: request.botId, tool: request.toolId,
@@ -153,8 +177,15 @@ export async function executeGated<T>(request: ActionRequest, executor: () => Pr
     conversation: request.conversationId, argsSummary: effectiveRequest.argsSummary,
   });
   if (result.decision !== "allow") {
-    await log(result.decision === "deny" ? "denied" : "approval-required");
+    await log(taskContext?.signal.aborted ? "cancelled" : result.decision === "deny" ? "denied" : "approval-required");
     throw new Error(`${result.decision}: ${result.reason}`);
+  }
+  if (taskContext) {
+    // Reserve the action synchronously before yielding so parallel tool calls
+    // cannot all pass the same controlled-mode run limit.
+    taskContext.actionsUsed += 1;
+    await taskContext.onActionStarted(Boolean(request.external || request.sensitive));
+    if (taskContext.signal.aborted) throw new Error("Task was cancelled before the action started.");
   }
   await log("started");
   try {

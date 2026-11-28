@@ -21,8 +21,7 @@ import { buildConnectorTools, connectionsVersion } from "./connectors";
 import { systemPrompt } from "./prompt";
 import { buildTools, toolCategory, toolLabel, toolPreview, toolSources } from "./tools";
 import { browserToolMetadata, gateToolset } from "./tools";
-import { evaluate, recordApproval, registeredTools, type BotPolicy } from "./permissions";
-import { recordApprovalDecision, registerToolMetadata } from "./permissions";
+import { bindTaskExecutionContext, evaluate, recordApprovalDecision, registerToolMetadata, registeredTools, type BotPolicy } from "./permissions";
 
 // ── shared state that must survive Next.js hot reloads ─────────────────
 
@@ -423,6 +422,11 @@ export interface TurnRequest {
   /** What the bot receives: the person's words, or a room's catch-up text. */
   content: string;
   route?: RouteNote;
+  /** Task metadata is passed through the same serialized turn and tool gate. */
+  taskId?: string;
+  actionCount?: number;
+  signal?: AbortSignal;
+  onActionStarted?: (unsafe: boolean) => Promise<void>;
 }
 
 /** Queue one turn for one bot in one conversation and resolve with its reply,
@@ -433,7 +437,7 @@ export function runTurn(request: TurnRequest): Promise<ChatMessage | null> {
   const previous = state.chains.get(k) ?? Promise.resolve();
   const next = previous
     .catch(() => {})
-    .then(() => ((state.stopEpoch.get(request.conversationId) ?? 0) === epoch ? executeTurn(request) : null));
+    .then(() => ((state.stopEpoch.get(request.conversationId) ?? 0) === epoch && !request.signal?.aborted ? executeTurn(request) : null));
   state.chains.set(k, next);
   void next.finally(() => {
     if (state.chains.get(k) === next) state.chains.delete(k);
@@ -441,7 +445,7 @@ export function runTurn(request: TurnRequest): Promise<ChatMessage | null> {
   return next;
 }
 
-async function executeTurn({ bot, conversationId, content, route }: TurnRequest): Promise<ChatMessage> {
+async function executeTurn({ bot, conversationId, content, route, taskId, actionCount = 0, signal, onActionStarted }: TurnRequest): Promise<ChatMessage> {
   const latest = (await getBot(bot.id)) ?? bot;
   const k = key(conversationId, latest.id);
   const folder = new TurnFolder(conversationId, latest, route);
@@ -451,9 +455,24 @@ async function executeTurn({ bot, conversationId, content, route }: TurnRequest)
   publish({ type: "message", message: folder.message });
 
   let unsubscribe: (() => void) | undefined;
+  let unbindTask: (() => void) | undefined;
+  let removeAbortListener: (() => void) | undefined;
   try {
     const session = await sessionFor(latest, conversationId);
+    if (taskId && signal && onActionStarted) {
+      unbindTask = bindTaskExecutionContext(session.thread.getId(), { taskId, actionsUsed: actionCount, signal, onActionStarted });
+    }
     unsubscribe = session.subscribe((event) => folder.handle(event));
+    if (signal) {
+      const abortSession = () => {
+        try { session.abort(); } catch { /* the session may already be settled */ }
+        if (!folder.finished) void folder.finish("stopped");
+      };
+      signal.addEventListener("abort", abortSession, { once: true });
+      removeAbortListener = () => signal.removeEventListener("abort", abortSession);
+      if (signal.aborted) abortSession();
+    }
+    if (signal?.aborted) return await folder.done;
     await session.sendMessage({ content });
     // The run settled. If no terminal event reached us and nothing waits on the
     // person, close the turn here so it never hangs as "streaming".
@@ -463,7 +482,9 @@ async function executeTurn({ bot, conversationId, content, route }: TurnRequest)
     await folder.finish("error", error instanceof Error ? error.message : String(error));
     return folder.message;
   } finally {
+    removeAbortListener?.();
     unsubscribe?.();
+    unbindTask?.();
     if (state.folders.get(k) === folder) state.folders.delete(k);
     setRunning(conversationId, latest.id, false);
   }

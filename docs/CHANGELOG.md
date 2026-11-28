@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-28
+
+- Added the Chief of Staff planning API under `/api/goals`, with durable goal metadata, validated task dependencies, plan approval, instruction revisions, and partial deliverable tasks using the existing worker.
+- Added tests for agent validation, cycle rejection, pending-approval persistence, approval, partial output, and mid-run instruction changes. Test planner generation is deterministic MOCK behavior injected only by tests.
+
 ## 2026-11-26
 
 - Added project guidance for extending OpenCrewBot into 2.0 while preserving the existing architecture, MIT license, and attribution.
@@ -14,3 +19,4 @@
 - Kept no-key behavior on the scripted MOCK model and documented endpoint environment variables and current live-verification limits.
 - Added provenance-formatted Markdown memory entries with required reasons, field redaction, and agent, room, project, user-preference, and decision scopes while preserving the existing per-agent MEMORY.md path and legacy lines.
 - Added fresh scoped memory reads for prompts, the API, and agent memory tools; gated agent memory tool calls through `executeGated`; added persistent-store, redaction, scope, and provenance tests.
+- Added a SQLite-backed task repository, legal task-state transitions, dependency graph validation, append-only status history, a bounded worker with retries/timeouts/cancellation, task API routes, and restart recovery. Task turns continue through `runTurn` and its per-chat chain; task action counts flow into `executeGated`.

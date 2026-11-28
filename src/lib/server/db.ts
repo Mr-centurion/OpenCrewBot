@@ -2,7 +2,7 @@
 // its own store (mastra.db) for each bot's model-facing thread history.
 import { createClient, type Client } from "@libsql/client";
 import { APP_DB_URL } from "./config";
-import type { Bot, ChatMessage, ConversationId, Room } from "@/lib/shared/types";
+import type { Bot, ChatMessage, ConversationId, Room, TaskRecord } from "@/lib/shared/types";
 import type { AuditEntry } from "./permissions";
 
 // Cached across hot reloads, together with the file it points at, so a
@@ -11,7 +11,7 @@ import type { AuditEntry } from "./permissions";
 const g = globalThis as unknown as { __opencrewbotDb?: { url: string; schema?: number; client: Promise<Client> } };
 
 /** Bump when a table is added, so a hot-reloaded server re-runs the CREATE statements. */
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 async function open(): Promise<Client> {
   const db = createClient({ url: APP_DB_URL });
@@ -59,7 +59,51 @@ async function open(): Promise<Client> {
     ],
     "write",
   );
+  await ensureTaskSchema(db);
   return db;
+}
+
+export async function ensureTaskSchema(client: Client): Promise<void> {
+  await client.batch([
+    `CREATE TABLE IF NOT EXISTS tasks (
+      id TEXT PRIMARY KEY, goal_id TEXT, title TEXT NOT NULL, agent_id TEXT NOT NULL, conversation_id TEXT NOT NULL,
+      depends_on TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, started_at TEXT, finished_at TEXT,
+      output TEXT, error TEXT, retry_count INTEGER NOT NULL, max_retries INTEGER NOT NULL, timeout_ms INTEGER NOT NULL,
+      requires_approval INTEGER NOT NULL, cancel_requested INTEGER NOT NULL, action_count INTEGER NOT NULL DEFAULT 0,
+      has_unsafe_action INTEGER NOT NULL DEFAULT 0, next_attempt_at TEXT, data TEXT NOT NULL
+    )`,
+    "CREATE INDEX IF NOT EXISTS tasks_by_status ON tasks (status, created_at)",
+    `CREATE TABLE IF NOT EXISTS task_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL, timestamp TEXT NOT NULL,
+      from_status TEXT, to_status TEXT NOT NULL, reason TEXT NOT NULL
+    )`,
+    "CREATE INDEX IF NOT EXISTS task_events_by_task ON task_events (task_id, id)",
+  ], "write");
+}
+
+/** Repository persistence uses the same normalized task columns as the schema. */
+export async function persistTask(client: Client, task: TaskRecord): Promise<void> {
+  await client.execute({
+    sql: `INSERT INTO tasks (id, goal_id, title, agent_id, conversation_id, depends_on, status, created_at, started_at, finished_at,
+      output, error, retry_count, max_retries, timeout_ms, requires_approval, cancel_requested, action_count, has_unsafe_action, next_attempt_at, data)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET goal_id=excluded.goal_id, title=excluded.title, agent_id=excluded.agent_id,
+      conversation_id=excluded.conversation_id, depends_on=excluded.depends_on, status=excluded.status,
+      created_at=excluded.created_at, started_at=excluded.started_at, finished_at=excluded.finished_at,
+      output=excluded.output, error=excluded.error, retry_count=excluded.retry_count, max_retries=excluded.max_retries,
+      timeout_ms=excluded.timeout_ms, requires_approval=excluded.requires_approval, cancel_requested=excluded.cancel_requested,
+      action_count=excluded.action_count, has_unsafe_action=excluded.has_unsafe_action, next_attempt_at=excluded.next_attempt_at,
+      data=excluded.data`,
+    args: [task.id, task.goalId ?? null, task.title, task.agentId, task.conversationId, JSON.stringify(task.dependsOn), task.status,
+      task.createdAt, task.startedAt, task.finishedAt, task.output, task.error, task.retryCount, task.maxRetries, task.timeoutMs,
+      task.requiresApproval ? 1 : 0, task.cancelRequested ? 1 : 0, task.actionCount, task.hasUnsafeAction ? 1 : 0,
+      task.nextAttemptAt, JSON.stringify(task)],
+  });
+}
+
+export async function readTaskRows(client: Client): Promise<TaskRecord[]> {
+  const result = await client.execute("SELECT data FROM tasks ORDER BY created_at, id");
+  return result.rows.map((row) => JSON.parse(String(row.data)) as TaskRecord);
 }
 
 export function db(): Promise<Client> {

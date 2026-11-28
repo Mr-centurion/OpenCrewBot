@@ -36,3 +36,20 @@
 - **Prompt behavior:** Read files afresh whenever `systemPrompt` is built. Include the agent file plus global user-preference and decision files; room and project files are readable/writable by explicit scope because the current prompt builder has no room/project context to infer safely.
 - **Reason:** Plain files preserve user editability and survive process restarts without a separate memory database or cache invalidation protocol.
 - **Constraint:** The existing editor remains focused on the per-agent file. Scope selection is available through the memory API and tools; room/project context is not automatically injected into prompts until runtime provides those identifiers.
+
+## 2026-11-27: Durable tasks delegate to runTurn and retain its per-chat chain
+
+- **Decision:** Persist workforce tasks and task-event history in SQLite. The task worker selects dependency-ready tasks up to a configurable process-local concurrency cap, and each executor delegates the assigned bot's work to the existing `runTurn` path so Mastra sessions and tool permissions remain authoritative.
+- **Per-chat chain conflict:** `runTurn` serializes by `${conversationId}|${botId}` in `state.chains`. Therefore, two otherwise independent tasks assigned to the same bot in the same conversation cannot overlap; they will queue behind that existing guard. Tasks with distinct conversation/agent keys can overlap up to the worker cap. Keep this chain as the requested safety guard rather than weakening existing chat behavior.
+- **Cancellation and retries:** Persist cancellation requests and check them at the permission-gate boundary before any tool executor runs. Retry only classified retryable failures, with bounded backoff; once a gated external or sensitive action has started, require fresh approval before another attempt because its side effect may already have happened.
+- **Recovery:** Treat a task found `running` after restart as interrupted, record an event, and requeue only when its retry budget remains and no unsafe action was recorded. Otherwise fail it with an interruption reason.
+- **Reason:** This adds durable workforce execution around the current conversational runtime without replacing chat serialization or duplicating its tool/approval pipeline.
+
+## 2026-11-28: Chief of Staff plans use the durable task engine
+
+- **Decision:** Store goal metadata in the existing SQLite `settings` table and represent every plan step, including the final deliverable, with existing durable task records. Use `TaskEngine` graph validation, transitions, history, worker, and `runTurn` executor rather than creating a second queue.
+- **Planning model:** Call the selected Chief bot's existing provider/model through a tools-free Mastra `Agent`. Retry malformed JSON once; validate agent IDs and pass dependency edges to `TaskEngine.create` for missing-edge and cycle validation.
+- **Approval and consolidation:** Store planned work as pending approval. Approve all initial tasks before starting the worker. After task records settle, create a final Chief task containing only successful outputs and explicit missing-task/error details; its prompt prohibits inventing unavailable material. When a prerequisite fails, cancel its now-unrunnable blocked dependents so the goal can produce a partial result.
+- **Chief selection constraint:** There is no Chief role setting yet. This module selects a bot titled `Planning`, otherwise named `Chief of Staff`, otherwise the first bot. This is a compatibility default, not a user-configurable assignment.
+- **Instruction changes:** Record each new instruction in goal metadata, cancel unfinished tasks, append replacement tasks in pending approval, and clear the prior deliverable pointer so a new consolidated output can be created after approval.
+- **Reason:** This keeps goal planning an orchestration layer over the task engine while retaining provider selection, permission-gated `runTurn`, and SQLite task persistence.

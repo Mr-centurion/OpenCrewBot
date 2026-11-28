@@ -13,6 +13,7 @@ This file records what the current checkout does. Availability of a provider key
 | Connected apps | Composio tools can connect to configured apps when `COMPOSIO_API_KEY` is present. | Without the key, connected-app actions are unavailable. Live app actions have not been verified in this audit. | `src/lib/server/composio.ts`, `src/lib/server/connectors.ts` |
 | Room routing | Jev routing is available when `TYPESAFE_API_KEY` is configured. | Without the key, Auto rooms fall back to the room's lead bot. | `src/lib/server/jev.ts`, `README.md` |
 | Memory | Markdown files are read and changed on the local filesystem. | This is not a mocked integration; memory writes are real local writes even when the language model is mocked. | `src/lib/server/memory-files.ts` |
+| Chief of Staff planner | Goal planning and final consolidation use the selected Chief bot's configured provider through a tools-free Mastra agent. A live plan was not verified in this session. | The scripted chat MOCK model is not a planner; if it does not return valid plan JSON, goal creation fails clearly after one retry. Deterministic MOCK plan output exists only in `src/lib/server/planner.test.ts`. | `src/lib/server/planner.ts`, `src/lib/server/planner.test.ts` |
 
 ## Reporting requirements
 
