@@ -43,6 +43,9 @@ export interface Bot {
   /** Defaults to ask-first when loading bots saved before this field existed. */
   permissionLevel?: PermissionLevel;
   permissionPolicy?: PermissionPolicyConfig;
+  /** Skill IDs declared by a file-backed seeded agent profile or the user. */
+  skills?: string[];
+  expectedOutputFormat?: string;
   pinned: boolean;
   createdAt: string;
 }

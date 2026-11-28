@@ -14,6 +14,7 @@ This file records what the current checkout does. Availability of a provider key
 | Room routing | Jev routing is available when `TYPESAFE_API_KEY` is configured. | Without the key, Auto rooms fall back to the room's lead bot. | `src/lib/server/jev.ts`, `README.md` |
 | Memory | Markdown files are read and changed on the local filesystem. | This is not a mocked integration; memory writes are real local writes even when the language model is mocked. | `src/lib/server/memory-files.ts` |
 | Chief of Staff planner | Goal planning and final consolidation use the selected Chief bot's configured provider through a tools-free Mastra agent. A live plan was not verified in this session. | The scripted chat MOCK model is not a planner; if it does not return valid plan JSON, goal creation fails clearly after one retry. Deterministic MOCK plan output exists only in `src/lib/server/planner.test.ts`. | `src/lib/server/planner.ts`, `src/lib/server/planner.test.ts` |
+| Skills and seeded agents | Skills and agent profiles are loaded from local Markdown/JSON files and affect system instructions/configuration. They do not themselves execute actions. | `scripts/smoke-goal.ts` labels output from `/api/bootstrap` as MOCK when no live provider is configured. The deterministic planner fake is test-only. | `skills/*.md`, `agents/*.json`, `src/lib/server/skills.ts`, `src/lib/server/agent-profiles.ts`, `scripts/smoke-goal.ts` |
 
 ## Reporting requirements
 

@@ -2,6 +2,12 @@
 
 ## 2026-11-28
 
+- Added eight Markdown skills with tool prerequisites and task-keyword selection, injected into each turn's system prompt only when the bot already has every required tool.
+- Added eight file-backed seeded agent profiles and idempotent startup seeding that preserves existing bots, including Atlas.
+- Added a LIVE/MOCK-aware goal smoke script that does not approve its plan, and included raw planner response text in invalid-JSON errors after one retry.
+
+## 2026-11-28
+
 - Added the Chief of Staff planning API under `/api/goals`, with durable goal metadata, validated task dependencies, plan approval, instruction revisions, and partial deliverable tasks using the existing worker.
 - Added tests for agent validation, cycle rejection, pending-approval persistence, approval, partial output, and mid-run instruction changes. Test planner generation is deterministic MOCK behavior injected only by tests.
 

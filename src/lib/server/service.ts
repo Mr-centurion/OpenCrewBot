@@ -13,6 +13,7 @@ import { forgetConversation, resetBot, runTurn, runningBots, stopConversation } 
 import { messagePreview } from "@/lib/shared/preview";
 import { roomConversationId, runRoom } from "./rooms";
 import { startTaskWorker, taskEngine } from "./tasks";
+import { loadAgentProfiles } from "./agent-profiles";
 
 export { InputError };
 
@@ -47,9 +48,9 @@ async function sweepInterrupted() {
 const SEED_MARKER = join(DATA_DIR, ".seeded");
 
 async function seed() {
-  if (existsSync(SEED_MARKER)) return;
-  const tools = { webSearch: true, memory: true, codeMode: false, browser: false, askUser: true };
-  const scout = await createBot({
+  if (!existsSync(SEED_MARKER)) {
+    const tools = { webSearch: true, memory: true, codeMode: false, browser: false, askUser: true };
+    const scout = await createBot({
     name: "Scout",
     title: "Research",
     description: "Finds things out on the web and comes back with sourced answers.",
@@ -62,7 +63,7 @@ async function seed() {
     approval: "ask",
     pinned: true,
   });
-  const quill = await createBot({
+    const quill = await createBot({
     name: "Quill",
     title: "Writing",
     description: "Turns notes and research into clear posts, docs and emails.",
@@ -75,7 +76,7 @@ async function seed() {
     approval: "ask",
     pinned: false,
   });
-  const atlas = await createBot({
+    const atlas = await createBot({
     name: "Atlas",
     title: "Planning",
     description: "Breaks goals into steps, keeps track of decisions, and pulls in teammates.",
@@ -88,7 +89,7 @@ async function seed() {
     approval: "ask",
     pinned: false,
   });
-  await createRoom({
+    await createRoom({
     name: "Studio",
     topic: "Content and launches",
     emoji: "🎬",
@@ -97,7 +98,30 @@ async function seed() {
     responder: "auto",
     pinned: true,
   });
-  writeFileSync(SEED_MARKER, new Date().toISOString());
+    writeFileSync(SEED_MARKER, new Date().toISOString());
+  }
+  const currentNames = new Set((await store.listBots()).map((bot) => bot.name.toLowerCase()));
+  for (const profile of loadAgentProfiles()) {
+    if (currentNames.has(profile.name.toLowerCase())) continue;
+    const instructions = `${profile.persona}\n\nExpected output format: ${profile.expectedOutputFormat}`;
+    await createBot({
+      name: profile.name,
+      title: profile.role,
+      description: profile.persona,
+      instructions,
+      emoji: profile.emoji,
+      color: profile.color,
+      model: profile.model.modelId,
+      modelProvider: profile.model.providerId,
+      skills: profile.skills,
+      permissionLevel: profile.permissionLevel,
+      expectedOutputFormat: profile.expectedOutputFormat,
+      tools: profile.tools,
+      approval: "ask",
+      pinned: false,
+    });
+    currentNames.add(profile.name.toLowerCase());
+  }
 }
 
 // ── bots ────────────────────────────────────────────────────────────────

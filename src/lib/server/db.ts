@@ -141,6 +141,7 @@ function normalizeBot(raw: Bot): Bot {
     permissionLevel: raw.permissionLevel ?? "ask-first",
     modelProvider: raw.modelProvider ?? "nebius",
     modelFallbacks: raw.modelFallbacks ?? [],
+    skills: raw.skills ?? [],
   };
 }
 

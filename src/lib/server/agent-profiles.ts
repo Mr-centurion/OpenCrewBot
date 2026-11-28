@@ -1,0 +1,27 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { join, resolve } from "node:path";
+import type { BotTools, PermissionLevel } from "@/lib/shared/types";
+
+export interface AgentProfile {
+  name: string;
+  role: string;
+  persona: string;
+  model: { providerId: string; modelId: string };
+  skills: string[];
+  permissionLevel: PermissionLevel;
+  expectedOutputFormat: string;
+  tools: BotTools;
+  emoji: string;
+  color: string;
+}
+
+export function loadAgentProfiles(directory = resolve(process.cwd(), "agents")): AgentProfile[] {
+  return readdirSync(directory).filter((file) => file.endsWith(".json")).sort().map((file) => {
+    const value = JSON.parse(readFileSync(join(directory, file), "utf8")) as AgentProfile;
+    if (!value.name || !value.role || !value.persona || !value.model?.providerId || !value.model?.modelId
+      || !Array.isArray(value.skills) || !value.permissionLevel || !value.expectedOutputFormat || !value.tools) {
+      throw new Error(`Invalid seeded agent profile: ${file}`);
+    }
+    return value;
+  });
+}

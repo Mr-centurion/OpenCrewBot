@@ -7,6 +7,7 @@ import { AgentController, type AgentControllerEvent, type Session } from "@mastr
 import type { MastraBrowser } from "@mastra/core/browser";
 import { LibSQLStore } from "@mastra/libsql";
 import { Memory } from "@mastra/memory";
+import { RequestContext } from "@mastra/core/request-context";
 import { randomUUID } from "node:crypto";
 import type { Bot, ChatMessage, ConversationId, Part, RouteNote } from "@/lib/shared/types";
 import { MASTRA_DB_URL, OWNER_ID, isMock } from "./config";
@@ -108,12 +109,15 @@ async function buildRuntime(bot: Bot): Promise<BotRuntime> {
   const builtIn = buildTools(bot);
   const connectors = await buildConnectorTools(bot, `bot-${bot.id}-${Date.now()}`);
   const capabilities = [...builtIn.capabilities, ...connectors.capabilities];
+  const agentTools = { ...connectors.tools, ...builtIn.tools };
+  const availableToolIds = Object.keys(agentTools);
   const agent = new Agent({
     id: `bot-${bot.id}`,
     name: bot.name,
-    instructions: () => systemPrompt(holder.bot, capabilities, builtIn.instructions),
+    instructions: ({ requestContext }) => systemPrompt(holder.bot, capabilities, builtIn.instructions,
+      String(requestContext.getRaw("opencrewbot.taskText") ?? ""), availableToolIds),
     model: () => resolveAgentModel(holder.bot, isMock()),
-    tools: { ...connectors.tools, ...builtIn.tools },
+    tools: agentTools,
     memory,
   });
   const browser = await createBrowser(bot);
@@ -473,7 +477,9 @@ async function executeTurn({ bot, conversationId, content, route, taskId, action
       if (signal.aborted) abortSession();
     }
     if (signal?.aborted) return await folder.done;
-    await session.sendMessage({ content });
+    const requestContext = new RequestContext();
+    requestContext.setRaw("opencrewbot.taskText", content);
+    await session.sendMessage({ content, requestContext });
     // The run settled. If no terminal event reached us and nothing waits on the
     // person, close the turn here so it never hangs as "streaming".
     if (!folder.finished && !folder.waitingOnPerson()) await folder.finish("done");

@@ -1,7 +1,8 @@
 import type { Bot } from "@/lib/shared/types";
 import { memoryForPrompt } from "./memory-files";
+import { skillInstructions } from "./skills";
 
-export function systemPrompt(bot: Bot, capabilities: string[], toolInstructions: string[]): string {
+export function systemPrompt(bot: Bot, capabilities: string[], toolInstructions: string[], taskText = "", availableToolIds: string[] = []): string {
   const today = new Date().toLocaleDateString("en-US", { weekday: "long", year: "numeric", month: "long", day: "numeric" });
   const sections: string[] = [];
 
@@ -24,6 +25,11 @@ export function systemPrompt(bot: Bot, capabilities: string[], toolInstructions:
   );
 
   if (capabilities.length) sections.push(`## What you can do\n${capabilities.map((c) => `- ${c}`).join("\n")}`);
+
+  const relevantSkills = skillInstructions(bot, taskText, availableToolIds);
+  if (relevantSkills) sections.push(relevantSkills);
+
+  if (bot.expectedOutputFormat) sections.push(`## Expected output format\n${bot.expectedOutputFormat}`);
 
   if (bot.tools.memory) {
     const { text, truncated } = memoryForPrompt(bot.id);

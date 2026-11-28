@@ -44,7 +44,7 @@ describe("Chief of Staff planner", () => {
     const { engine, store } = await setup();
     let calls = 0;
     const planner = new ChiefPlanner({ engine, store, bots: async () => [bot, worker], generate: async () => { calls += 1; return "not JSON"; }, now: () => ts });
-    await expect(planner.createGoal("Make a plan")).rejects.toThrow("Could not produce a valid plan after two attempts");
+    await expect(planner.createGoal("Make a plan")).rejects.toThrow("Raw planner response:\nnot JSON");
     expect(calls).toBe(2);
   });
 

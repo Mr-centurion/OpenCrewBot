@@ -53,3 +53,12 @@
 - **Chief selection constraint:** There is no Chief role setting yet. This module selects a bot titled `Planning`, otherwise named `Chief of Staff`, otherwise the first bot. This is a compatibility default, not a user-configurable assignment.
 - **Instruction changes:** Record each new instruction in goal metadata, cancel unfinished tasks, append replacement tasks in pending approval, and clear the prior deliverable pointer so a new consolidated output can be created after approval.
 - **Reason:** This keeps goal planning an orchestration layer over the task engine while retaining provider selection, permission-gated `runTurn`, and SQLite task persistence.
+
+## 2026-11-28: Load skills and seeded agent profiles from files
+
+- **Decision:** Store reusable skill instructions as Markdown under `skills/` and seeded agent definitions as JSON under `agents/`. Load missing profile bots at startup by name, without overwriting existing bots; this keeps Scout, Quill, and Atlas intact and allows adding a profile without a source-code edit.
+- **Skill safety:** Use frontmatter tool IDs only as prerequisites when choosing skill text. Match task keywords at prompt-build time, pass the actual tool IDs already supplied to the agent, and omit a skill if any required tool is unavailable. Skill text does not create tools, modify policy, or bypass `gateToolset`/`wrapTool`.
+- **Runtime context:** Pass the current message in Mastra `RequestContext` so task-keyword selection can vary per turn without storing mutable task text on a shared bot runtime.
+- **Planner diagnostics:** Include the last raw model response in the invalid-JSON error after one retry, for debugging the returned plan format.
+- **Smoke check:** `scripts/smoke-goal.ts` reads the running app's active mock/live status, posts the requested goal, prints the returned plan/errors, and never approves it.
+- **Reason:** Editable files keep skills and agent personas/configuration extensible while reusing current bot persistence, provider routing, and the central permission gate.

@@ -83,7 +83,8 @@ export class ChiefPlanner {
 
   private async chief(): Promise<Bot> {
     const bots = await this.bots();
-    const chief = bots.find((bot) => bot.title.toLowerCase() === "planning" || bot.name.toLowerCase() === "chief of staff") ?? bots[0];
+    const chief = bots.find((bot) => bot.name.toLowerCase() === "chief of staff")
+      ?? bots.find((bot) => bot.title.toLowerCase() === "planning") ?? bots[0];
     if (!chief) throw new InputError("Create an agent before planning a goal.");
     return chief;
   }
@@ -91,14 +92,19 @@ export class ChiefPlanner {
   private async propose(goal: string, chief: Bot): Promise<ProposedTask[]> {
     let parsed: ProposedTask[] | undefined;
     let lastError: unknown;
+    let lastRaw = "";
     for (let attempt = 0; attempt < 2; attempt++) {
-      try { parsed = parsePlan(await this.generate(goal, chief)); break; }
+      try {
+        lastRaw = await this.generate(goal, chief);
+        parsed = parsePlan(lastRaw);
+        break;
+      }
       catch (error) {
         lastError = error;
         if (!(error instanceof Error) || !/invalid JSON|must contain a tasks array|empty task list|must include title/i.test(error.message)) throw error;
       }
     }
-    if (!parsed) throw new InputError(`Could not produce a valid plan after two attempts: ${lastError instanceof Error ? lastError.message : "invalid planner response"}`);
+    if (!parsed) throw new InputError(`Could not produce a valid plan after two attempts: ${lastError instanceof Error ? lastError.message : "invalid planner response"}\nRaw planner response:\n${lastRaw}`);
     const bots = new Map((await this.bots()).map((bot) => [bot.id, bot]));
     for (const task of parsed) if (!bots.has(task.agentId)) throw new InputError(`Plan references an unknown agent: ${task.agentId}`);
     const titles = parsed.map((task) => task.title);
