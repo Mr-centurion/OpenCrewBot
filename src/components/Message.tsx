@@ -8,6 +8,7 @@ import remarkGfm from "remark-gfm";
 import { api } from "@/lib/client/api";
 import { formatCost, formatTokens, timeLabel } from "@/lib/client/format";
 import type { Bot, ChatMessage, Part, Source } from "@/lib/shared/types";
+import { memoryToolPresentation } from "@/lib/shared/memory-tool-presentation";
 import { useApp } from "./OpenCrewBotApp";
 import { BotAvatar, Button, inputClass } from "./ui";
 
@@ -74,6 +75,7 @@ function ToolChip({ message, part }: { message: ChatMessage; part: ToolPart }) {
   const waiting = part.status === "awaiting-approval";
   const expandable = Boolean(part.preview || part.sources?.length);
   const canWatch = part.name.startsWith("browser_") && message.botId && state.liveViews[message.botId] && message.status === "streaming";
+  const presentation = part.name === "memory_add" ? memoryToolPresentation(part) : { label: part.label, detail: part.detail };
 
   const watch = () => {
     if (message.conversationId !== `dm:${message.botId}`) openConversation(`dm:${message.botId}`);
@@ -90,8 +92,8 @@ function ToolChip({ message, part }: { message: ChatMessage; part: ToolPart }) {
         className={clsx("flex w-full items-center gap-2 px-3.5 py-2 text-left", expandable && "cursor-pointer")}
       >
         <ToolIcon name={part.name} />
-        <span className="shrink-0 font-medium whitespace-nowrap text-ink">{part.label}</span>
-        {part.detail && <span className="min-w-0 truncate text-mute">{part.detail}</span>}
+        <span className={clsx("shrink-0 font-medium whitespace-nowrap", part.name === "memory_add" && part.status === "error" ? "text-danger" : "text-ink")}>{presentation.label}</span>
+        {presentation.detail && <span className={clsx("min-w-0 truncate", part.name === "memory_add" && part.status === "error" ? "text-danger" : "text-mute")}>{presentation.detail}</span>}
         <span className="ml-auto flex shrink-0 items-center gap-1.5">
           {canWatch && (
             <span

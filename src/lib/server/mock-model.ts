@@ -84,7 +84,10 @@ export function createMockModel(botName: string) {
       const personLine = lines.filter((l) => l.startsWith("Person: ")).pop();
       const said = personLine ? personLine.slice("Person: ".length) : (lines.pop() ?? "");
       const remember = said.match(/remember (?:that )?(.+)/i);
-      if (remember && tools.has("memory_add")) return toolCall("memory_add", { note: remember[1] });
+      if (remember && tools.has("memory_add")) return toolCall("memory_add", {
+        note: remember[1],
+        reason: "User asked me to remember this",
+      });
       if (/\bask me\b/i.test(said) && tools.has("ask_user")) {
         return toolCall("ask_user", {
           question: "Do you want short answers or detailed ones?",

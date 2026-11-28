@@ -2,6 +2,11 @@
 
 ## 2026-11-28
 
+- Fixed the MOCK model's `memory_add` call to include the required provenance reason; memory tool chips now show success only after completion and display failures with their error details.
+- Added tests for a MOCK memory save writing provenance and for failed memory saves being presented as failures.
+
+## 2026-11-28
+
 - Added eight Markdown skills with tool prerequisites and task-keyword selection, injected into each turn's system prompt only when the bot already has every required tool.
 - Added eight file-backed seeded agent profiles and idempotent startup seeding that preserves existing bots, including Atlas.
 - Added a LIVE/MOCK-aware goal smoke script that does not approve its plan, and included raw planner response text in invalid-JSON errors after one retry.
