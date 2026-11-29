@@ -11,7 +11,7 @@ import { Button, Drawer, Field, Mascot, Segmented, Toggle, inputClass } from "./
 
 export const BOT_COLORS = ["#3b82f6", "#f59e0b", "#ec4899", "#22c55e", "#8b5cf6", "#14b8a6", "#ef4444", "#eab308", "#f4f4f4"];
 
-function blankBot(defaultModel: string): BotInput {
+function blankBot(defaultModel: string, defaultProvider: string): BotInput {
   return {
     name: "",
     title: "",
@@ -20,7 +20,7 @@ function blankBot(defaultModel: string): BotInput {
     emoji: "",
     color: BOT_COLORS[Math.floor(Math.random() * BOT_COLORS.length)],
     model: defaultModel,
-    modelProvider: "nebius",
+    modelProvider: defaultProvider,
     tools: { webSearch: true, memory: true, codeMode: false, browser: false, askUser: true },
     approval: "ask",
     pinned: false,
@@ -54,11 +54,14 @@ export function ColorPicker({ value, onChange }: { value: string; onChange: (c: 
 /** Create or edit a bot. In edit mode the save bar appears only once something changes. */
 export function BotForm({ bot, onDone }: { bot?: Bot; onDone?: (bot: Bot) => void }) {
   const { state, open, toast } = useApp();
-  const defaultModel = state.models.find((m) => m.id === "MiniMaxAI/MiniMax-M3")?.id ?? state.models[0]?.id ?? "MiniMaxAI/MiniMax-M3";
-  const [initial, setInitial] = useState<BotInput>(() => (bot ? { ...bot } : blankBot(defaultModel)));
+  const keys = state.status?.keys;
+  const defaultProvider = keys?.openAICompatible && !keys.nebius ? "openai-compatible" : "nebius";
+  const defaultModel = defaultProvider === "openai-compatible"
+    ? state.status?.modelDefaults?.modelId ?? "gemini-3.5-flash"
+    : state.models.find((m) => m.id === "MiniMaxAI/MiniMax-M3")?.id ?? "MiniMaxAI/MiniMax-M3";
+  const [initial, setInitial] = useState<BotInput>(() => (bot ? { ...bot } : blankBot(defaultModel, defaultProvider)));
   const [form, setForm] = useState<BotInput>(initial);
   const [saving, setSaving] = useState(false);
-  const keys = state.status?.keys;
   const dirty = JSON.stringify(form) !== JSON.stringify(initial);
 
   const set = <K extends keyof BotInput>(k: K, v: BotInput[K]) => setForm((f) => ({ ...f, [k]: v }));

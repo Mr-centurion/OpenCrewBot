@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/client/api";
 import { formatContext } from "@/lib/client/format";
 import type { ModelOption } from "@/lib/shared/types";
+import { normalizeOpenAICompatibleModelId } from "@/lib/shared/model-ids";
 import { useApp } from "./OpenCrewBotApp";
 import { Drawer } from "./ui";
 
@@ -36,7 +37,7 @@ function ModelDialog({ value, provider, onPick, onProviderChange, onClose }: { v
   );
 
   const models = useMemo(() => {
-    const q = query.trim().toLowerCase();
+    const q = (provider === "openai-compatible" ? normalizeOpenAICompatibleModelId(query) : query).trim().toLowerCase();
     return state.models
       .filter((m) => (m.modelProvider ?? "nebius") === provider && (!toolsOnly || m.tools) && (!q || `${m.id} ${m.label} ${m.provider}`.toLowerCase().includes(q)))
       .sort((a, b) => a.provider.localeCompare(b.provider) || a.label.localeCompare(b.label));
@@ -86,8 +87,9 @@ function ModelDialog({ value, provider, onPick, onProviderChange, onClose }: { v
                 } else if (e.key === "ArrowUp") {
                   e.preventDefault();
                   setActive((i) => Math.max(i - 1, 0));
-                } else if (e.key === "Enter" && models[active]) {
-                  onPick(models[active].id);
+                } else if (e.key === "Enter") {
+                  if (models[active]) onPick(models[active].id);
+                  else if (provider === "openai-compatible" && query.trim()) onPick(normalizeOpenAICompatibleModelId(query));
                 }
               }}
               placeholder="Search models"
@@ -176,6 +178,13 @@ function ModelDialog({ value, provider, onPick, onProviderChange, onClose }: { v
             );
           })}
           {models.length === 0 && <li className="px-3 py-6 text-center text-[13px] text-mute">No models match “{query}”.</li>}
+          {provider === "openai-compatible" && query.trim() && !models.some((model) => model.id === normalizeOpenAICompatibleModelId(query)) && (
+            <li className="px-3 py-2">
+              <button type="button" className="w-full rounded-xl bg-accent-soft px-3 py-2.5 text-left text-[13px] text-ink" onClick={() => onPick(normalizeOpenAICompatibleModelId(query))}>
+                Use custom model ID: <strong>{normalizeOpenAICompatibleModelId(query)}</strong>
+              </button>
+            </li>
+          )}
         </ul>
       </section>
 

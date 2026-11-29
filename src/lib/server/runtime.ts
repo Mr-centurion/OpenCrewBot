@@ -16,7 +16,7 @@ import { writeModelUsage } from "./db";
 import { publish } from "./bus";
 import { costUsd, findModel } from "./models";
 import { createMockModel } from "./mock-model";
-import { resolveAgentModel } from "./model-provider";
+import { formatModelError, resolveAgentModel, resolveModelRoute } from "./model-provider";
 import { announceLiveView, createSession, releaseSession } from "./browserbase";
 import { buildConnectorTools, connectionsVersion } from "./connectors";
 import { systemPrompt } from "./prompt";
@@ -74,8 +74,9 @@ async function signatureOf(bot: Bot): Promise<string> {
   // Connections are, along with a version that bumps when any app or server changes.
   return JSON.stringify({
     tools: bot.tools,
-    modelProvider: bot.modelProvider ?? "nebius",
-    modelFallbacks: bot.modelFallbacks ?? [],
+    modelProvider: isMock() ? "mock" : resolveModelRoute(bot).primary.providerId,
+    model: isMock() ? "mock" : resolveModelRoute(bot).primary.modelId,
+    modelFallbacks: isMock() ? [] : resolveModelRoute(bot).fallbacks,
     approval: bot.permissionLevel ?? "ask-first",
     connections: bot.connections,
     connectionsVersion: bot.connections.length ? await connectionsVersion() : 0,
@@ -88,7 +89,8 @@ async function signatureOf(bot: Bot): Promise<string> {
 async function createBrowser(bot: Bot): Promise<MastraBrowser | undefined> {
   if (!bot.tools.browser) return undefined;
   const { AgentBrowser } = await import("@mastra/agent-browser");
-  const model = isMock() ? undefined : await findModel(bot.model, bot.modelProvider ?? "nebius");
+  const route = resolveModelRoute(bot);
+  const model = isMock() ? undefined : await findModel(route.primary.modelId, route.primary.providerId);
   const browser = new AgentBrowser({
     cdpUrl: () => createSession(bot.id),
     scope: "shared",
@@ -245,9 +247,10 @@ class TurnFolder {
   constructor(conversationId: ConversationId, bot: Bot, route?: RouteNote) {
     this.botId = bot.id;
     this.conversationId = conversationId;
-    this.primaryProviderId = isMock() ? "mock" : (bot.modelProvider ?? "nebius");
-    this.modelSelections = [{ providerId: this.primaryProviderId, modelId: bot.model }, ...(bot.modelFallbacks ?? [])];
-    this.hasFallbacks = !isMock() && Boolean(bot.modelFallbacks?.length);
+    const modelRoute = isMock() ? undefined : resolveModelRoute(bot);
+    this.primaryProviderId = isMock() ? "mock" : modelRoute!.primary.providerId;
+    this.modelSelections = isMock() ? [] : [modelRoute!.primary, ...modelRoute!.fallbacks];
+    this.hasFallbacks = !isMock() && Boolean(modelRoute!.fallbacks.length);
     this.message = {
       id: randomUUID(),
       conversationId,
@@ -256,8 +259,9 @@ class TurnFolder {
       createdAt: new Date().toISOString(),
       status: "streaming",
       parts: [],
-      model: isMock() ? "mock" : bot.model,
-      modelProvider: isMock() ? "mock" : (bot.modelProvider ?? "nebius"),
+      model: isMock() ? "mock" : modelRoute!.primary.modelId,
+      modelProvider: isMock() ? "mock" : modelRoute!.primary.providerId,
+      modelNotice: modelRoute?.notice,
       route,
     };
   }
@@ -375,7 +379,7 @@ class TurnFolder {
         break;
       }
       case "error": {
-        const detail = event.error?.message || "The model returned an error.";
+        const detail = formatModelError(event.error ?? new Error("The model returned an error."));
         this.message.error = this.hasFallbacks ? `All configured model candidates failed. ${detail}` : detail;
         break;
       }
@@ -485,7 +489,7 @@ async function executeTurn({ bot, conversationId, content, route, taskId, action
     if (!folder.finished && !folder.waitingOnPerson()) await folder.finish("done");
     return await folder.done;
   } catch (error) {
-    await folder.finish("error", error instanceof Error ? error.message : String(error));
+    await folder.finish("error", formatModelError(error));
     return folder.message;
   } finally {
     removeAbortListener?.();

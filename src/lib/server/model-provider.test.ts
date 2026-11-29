@@ -4,9 +4,14 @@ import { createClient } from "@libsql/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { insertModelUsage } from "./db";
 import { isMock } from "./config";
-import { buildModelFallbacks, getModelProvider, openAICompatibleProvider, resolveAgentModel } from "./model-provider";
+import { buildModelFallbacks, formatModelError, getModelProvider, normalizeModelSelection, openAICompatibleProvider, resolveAgentModel, resolveModelRoute } from "./model-provider";
 
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
+
+const completion = (content: string) => new Response(JSON.stringify({
+  id: "chatcmpl-test", object: "chat.completion", choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }],
+  usage: { prompt_tokens: 3, completion_tokens: 2 },
+}), { status: 200, headers: { "content-type": "application/json" } });
 
 describe("model provider routing", () => {
   it("selects providers by their stable IDs", () => {
@@ -70,5 +75,60 @@ describe("model provider routing", () => {
 
   it("returns a clear error for an unknown provider", async () => {
     await expect(buildModelFallbacks({ providerId: "missing", modelId: "x" }, [])).rejects.toThrow('Unknown model provider "missing"');
+  });
+
+  it("defaults legacy bots to OpenAI-compatible when that is the only configured provider", () => {
+    vi.stubEnv("NEBIUS_API_KEY", "");
+    vi.stubEnv("OPENAI_COMPATIBLE_BASE_URL", "http://localhost:11434/v1");
+    vi.stubEnv("OPENAI_COMPATIBLE_API_KEY", "local-secret-key");
+    vi.stubEnv("OPENAI_COMPATIBLE_MODEL", "models/qwen-local");
+    const route = resolveModelRoute({ model: "MiniMaxAI/MiniMax-M3" });
+    expect(route.primary).toEqual({ providerId: "openai-compatible", modelId: "qwen-local" });
+    expect(route.notice).toContain("Saved provider");
+  });
+
+  it("strips the models/ prefix", () => {
+    expect(normalizeModelSelection({ providerId: "openai-compatible", modelId: "models/gemini-3.5-flash" }).modelId).toBe("gemini-3.5-flash");
+  });
+
+  it("retries 503 with backoff then records the fallback model that answered", async () => {
+    vi.stubEnv("NEBIUS_API_KEY", "");
+    vi.stubEnv("OPENAI_COMPATIBLE_BASE_URL", "https://provider.invalid/v1");
+    vi.stubEnv("OPENAI_COMPATIBLE_API_KEY", "key-never-return-this");
+    const seen: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { model: string };
+      seen.push(body.model);
+      if (body.model === "primary") return new Response(JSON.stringify({ error: { message: "temporarily unavailable" } }), { status: 503, headers: { "retry-after": "0" } });
+      return completion("fallback answered");
+    }));
+    const choices = await buildModelFallbacks({ providerId: "openai-compatible", modelId: "primary" }, [{ providerId: "openai-compatible", modelId: "fallback" }]);
+    const agent = new Agent({ id: "http-fallback", name: "HTTP fallback", instructions: "Reply shortly.", model: choices });
+    const result = await agent.generate("Say hello.");
+    expect(result.text).toContain("fallback answered");
+    expect(seen.at(-1)).toBe("fallback");
+    expect(seen.slice(0, -1).every((model) => model === "primary")).toBe(true);
+  }, 20_000);
+
+  it("retries 429 responses with backoff before succeeding", async () => {
+    vi.stubEnv("NEBIUS_API_KEY", "");
+    vi.stubEnv("OPENAI_COMPATIBLE_BASE_URL", "https://provider.invalid/v1");
+    let calls = 0;
+    vi.stubGlobal("fetch", vi.fn(async () => ++calls < 3
+      ? new Response(JSON.stringify({ error: { message: "rate limited" } }), { status: 429, headers: { "retry-after": "0" } })
+      : completion("eventually answered")));
+    const choices = await buildModelFallbacks({ providerId: "openai-compatible", modelId: "primary" }, []);
+    const agent = new Agent({ id: "http-retry", name: "HTTP retry", instructions: "Reply shortly.", model: choices });
+    const result = await agent.generate("Say hello.");
+    expect(result.text).toContain("eventually answered");
+    expect(calls).toBeGreaterThanOrEqual(3);
+  }, 20_000);
+
+  it("surfaces status and redacts secrets from provider errors", () => {
+    vi.stubEnv("OPENAI_COMPATIBLE_API_KEY", "super-secret-token");
+    const message = formatModelError(Object.assign(new Error("request failed with key=super-secret-token"), { statusCode: 404 }));
+    expect(message).toContain("HTTP 404");
+    expect(message).toContain("[REDACTED]");
+    expect(message).not.toContain("super-secret-token");
   });
 });

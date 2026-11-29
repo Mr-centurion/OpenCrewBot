@@ -2,6 +2,13 @@
 
 ## 2026-11-28
 
+- Made OpenAI-compatible endpoint defaults configurable with `OPENAI_COMPATIBLE_MODEL` and `OPENAI_COMPATIBLE_FALLBACK_MODEL`; new bots and seeded profiles use that provider when it is the only configured live provider.
+- Legacy bots now visibly report when runtime routing moves them to the configured endpoint. The model picker includes configured model IDs and accepts custom IDs, normalizing a leading `models/` prefix.
+- Enabled two retries for OpenAI-compatible model candidates before ordered fallback, surfaced upstream HTTP status and redacted error text in chat/planner failures, and added injected-fetch retry/fallback tests.
+- Added app model-default metadata so new bot forms select the endpoint's configured model.
+
+## 2026-11-28
+
 - Fixed the MOCK model's `memory_add` call to include the required provenance reason; memory tool chips now show success only after completion and display failures with their error details.
 - Added tests for a MOCK memory save writing provenance and for failed memory saves being presented as failures.
 

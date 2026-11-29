@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, renameSync } from "node:fs";
 import { resolve } from "node:path";
 import type { AppStatus } from "@/lib/shared/types";
+import { normalizeOpenAICompatibleModelId } from "../shared/model-ids";
 
 // The data folder is chosen at runtime, so keep the bundler from tracing it.
 export const DATA_DIR = resolve(/*turbopackIgnore: true*/ process.env.OPENCREWBOT_DATA_DIR || "./data");
@@ -34,6 +35,11 @@ export function appStatus(): AppStatus {
   return {
     mock: isMock(),
     keys: { nebius: keys.nebius(), openAICompatible: keys.openAICompatible(), tavily: keys.tavily(), jev: keys.jev(), browserbase: keys.browserbase(), composio: keys.composio() },
+    modelDefaults: keys.openAICompatible() ? {
+      providerId: "openai-compatible",
+      modelId: normalizeOpenAICompatibleModelId(process.env.OPENAI_COMPATIBLE_MODEL || "gemini-3.5-flash"),
+      fallbackModelId: normalizeOpenAICompatibleModelId(process.env.OPENAI_COMPATIBLE_FALLBACK_MODEL || "gemini-3.1-flash-lite"),
+    } : undefined,
     dataDir: DATA_DIR,
   };
 }

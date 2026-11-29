@@ -150,6 +150,8 @@ export interface ChatMessage {
   parts: Part[];
   model?: string;
   modelProvider?: string;
+  /** Visible explanation when routing changes because a saved provider is unavailable. */
+  modelNotice?: string;
   usage?: { input: number; output: number; costUsd: number | null; costKind: "estimate" | "unknown" };
   route?: RouteNote;
   error?: string;
@@ -180,6 +182,7 @@ export interface AppStatus {
   mock: boolean;
   keys: { nebius: boolean; openAICompatible?: boolean; tavily: boolean; jev: boolean; browserbase: boolean; composio: boolean };
   dataDir: string;
+  modelDefaults?: { providerId: string; modelId: string; fallbackModelId?: string };
 }
 
 /** Events the server pushes to the browser over one SSE stream. */

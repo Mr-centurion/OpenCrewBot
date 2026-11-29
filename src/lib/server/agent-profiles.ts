@@ -1,6 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { BotTools, PermissionLevel } from "@/lib/shared/types";
+import { defaultModelSelection } from "./model-provider";
 
 export interface AgentProfile {
   name: string;
@@ -22,6 +23,8 @@ export function loadAgentProfiles(directory = resolve(process.cwd(), "agents")):
       || !Array.isArray(value.skills) || !value.permissionLevel || !value.expectedOutputFormat || !value.tools) {
       throw new Error(`Invalid seeded agent profile: ${file}`);
     }
+    const model = defaultModelSelection();
+    if (model.providerId === "openai-compatible") value.model = model;
     return value;
   });
 }

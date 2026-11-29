@@ -1,5 +1,14 @@
 # Decisions
 
+## 2026-11-28: Select OpenAI-compatible endpoint defaults explicitly
+
+- **Decision:** When an OpenAI-compatible endpoint is configured and Nebius is not, choose the endpoint for new bots, file-backed seeded agents, and legacy bots whose saved provider is unavailable. Keep each legacy bot's original stored configuration intact and attach a visible per-message routing notice.
+- **Model IDs:** Read primary and ordered fallback IDs from `OPENAI_COMPATIBLE_MODEL` and `OPENAI_COMPATIBLE_FALLBACK_MODEL`; the documented defaults target the configured Gemini-compatible endpoint and can be replaced for Ollama or another endpoint. Strip a leading `models/` prefix before requests and usage attribution.
+- **Retries:** Give each OpenAI-compatible candidate two SDK retries for transient 429/503 failures before advancing to the next configured candidate. Preserve Mastra's model list so streaming and tool calls keep the same runtime path.
+- **Errors and secrets:** Format chat/task/planner provider errors with upstream HTTP status and sanitized message. Redact the configured endpoint key and common credential forms before error text is persisted or returned.
+- **Picker:** Merge configured primary/fallback IDs into the model catalog and allow direct IDs because many compatible servers expose incomplete or nonstandard `/models` results.
+- **Reason:** The saved Nebius IDs caused `Not Found` failures when users configured only an OpenAI-compatible endpoint. An explicit visible route and endpoint-specific defaults keep old records usable while making the selected provider clear.
+
 ## 2026-11-26: Extend the existing OpenCrewBot architecture
 
 - **Decision:** Build OpenCrewBot 2.0 by extending the current application; do not replace it with a new implementation.

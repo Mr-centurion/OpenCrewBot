@@ -1,5 +1,9 @@
 # LIVE vs MOCK
 
+## OpenAI-compatible model defaults (2026-11-28)
+
+`OPENAI_COMPATIBLE_MODEL` and `OPENAI_COMPATIBLE_FALLBACK_MODEL` select the endpoint's primary and fallback model IDs. The `.env.example` values were selected for the configured Gemini-compatible endpoint; replace them for local Ollama or another service. Configured IDs are listed in the picker even if the endpoint's model catalog omits them. Provider errors surface their HTTP status and sanitized message; API keys are redacted. Automated tests exercise retry and fallback with a stubbed `fetch` (MOCK transport); they do not establish that any live provider works from this checkout.
+
 This file records what the current checkout does. Availability of a provider key enables a live integration; missing keys may disable that capability or select mock behavior. A key alone does not mean an end-to-end integration has been verified.
 
 ## Current behavior (source audit, 2026-11-26)

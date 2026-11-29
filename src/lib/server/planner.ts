@@ -5,7 +5,7 @@ import type { Bot, TaskRecord, TaskStatus } from "@/lib/shared/types";
 import { db, listBots } from "./db";
 import { isMock } from "./config";
 import { InputError } from "./errors";
-import { resolveAgentModel } from "./model-provider";
+import { formatModelError, redactModelSecrets, resolveAgentModel } from "./model-provider";
 import { taskEngine, type TaskEngine } from "./tasks";
 
 export interface ProposedTask { title: string; agentId: string; dependsOn: string[]; requiresApproval: boolean }
@@ -48,7 +48,8 @@ async function livePlanGenerator(goal: string, chief: Bot): Promise<string> {
   });
   const bots = await listBots();
   const prompt = `Plan this goal as a small set of actionable tasks. Use only these agents:\n${bots.map((bot) => `${bot.id}: ${bot.name}`).join("\n")}\n\nGoal:\n${goal}`;
-  return (await agent.generate(prompt)).text;
+  try { return (await agent.generate(prompt)).text; }
+  catch (error) { throw new InputError(formatModelError(error)); }
 }
 
 function parsePlan(text: string): ProposedTask[] {
@@ -104,7 +105,7 @@ export class ChiefPlanner {
         if (!(error instanceof Error) || !/invalid JSON|must contain a tasks array|empty task list|must include title/i.test(error.message)) throw error;
       }
     }
-    if (!parsed) throw new InputError(`Could not produce a valid plan after two attempts: ${lastError instanceof Error ? lastError.message : "invalid planner response"}\nRaw planner response:\n${lastRaw}`);
+    if (!parsed) throw new InputError(`Could not produce a valid plan after two attempts: ${lastError instanceof Error ? redactModelSecrets(lastError.message) : "invalid planner response"}\nRaw planner response:\n${redactModelSecrets(lastRaw)}`);
     const bots = new Map((await this.bots()).map((bot) => [bot.id, bot]));
     for (const task of parsed) if (!bots.has(task.agentId)) throw new InputError(`Plan references an unknown agent: ${task.agentId}`);
     const titles = parsed.map((task) => task.title);

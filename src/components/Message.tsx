@@ -322,6 +322,7 @@ export function MessageItem({ message, bot, showAuthor }: { message: ChatMessage
             <span className="typing-dot h-1.5 w-1.5 rounded-full bg-mute" />
           </span>
         )}
+        {message.modelNotice && <p className="rounded-2xl bg-raised px-4 py-2.5 text-[12.5px] text-mute">{message.modelNotice}</p>}
         {message.error && <p className="rounded-2xl bg-danger-soft px-4 py-2.5 text-[13.5px] text-danger">{message.error}</p>}
         {message.status === "stopped" && !message.error && <p className="px-2 text-[13px] text-faint">Stopped.</p>}
         {uniqueSources.length > 0 && !streaming && <SourceList sources={uniqueSources} />}

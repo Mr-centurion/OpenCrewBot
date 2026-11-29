@@ -14,6 +14,7 @@ import { messagePreview } from "@/lib/shared/preview";
 import { roomConversationId, runRoom } from "./rooms";
 import { startTaskWorker, taskEngine } from "./tasks";
 import { loadAgentProfiles } from "./agent-profiles";
+import { defaultModelFallbacksFor, defaultModelSelection, normalizeModelSelection, openAICompatibleModelDefaults } from "./model-provider";
 
 export { InputError };
 
@@ -146,8 +147,15 @@ function validateBot(input: Partial<BotInput>) {
 
 export async function createBot(input: BotInput): Promise<Bot> {
   validateBot(input);
+  const defaultSelection = defaultModelSelection(DEFAULT_MODEL);
+  const selectedProvider = input.modelProvider ?? defaultSelection.providerId;
+  const providerDefault = selectedProvider === "openai-compatible" ? openAICompatibleModelDefaults().primary : DEFAULT_MODEL;
+  const selection = normalizeModelSelection({ providerId: selectedProvider, modelId: input.model || (input.modelProvider ? providerDefault : defaultSelection.modelId) });
   const bot: Bot = {
     ...input,
+    model: selection.modelId,
+    modelProvider: selection.providerId,
+    modelFallbacks: input.modelFallbacks ?? defaultModelFallbacksFor(selection),
     id: randomUUID().slice(0, 8),
     name: input.name.trim(),
     connections: input.connections ?? [],
