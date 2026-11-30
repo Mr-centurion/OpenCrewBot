@@ -71,11 +71,14 @@ export type RoomInput = Omit<Room, "id" | "createdAt">;
 /** `dm:<botId>` or `room:<roomId>`. */
 export type ConversationId = string;
 
-export type TaskStatus = "pending-approval" | "queued" | "blocked" | "running" | "succeeded" | "failed" | "cancelled" | "timed-out";
+export type TaskStatus = "pending-approval" | "queued" | "blocked" | "running" | "awaiting-approval" | "succeeded" | "failed" | "cancelled" | "timed-out";
 export interface TaskRecord {
   id: string;
   goalId?: string;
   title: string;
+  instructions: string;
+  expectedOutput: string;
+  goalContext?: string;
   agentId: string;
   /** Shared conversation keys retain runTurn's existing per-chat serialization. */
   conversationId: ConversationId;

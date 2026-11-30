@@ -23,7 +23,7 @@ describe("file-backed skills and agent profiles", () => {
   });
 
   it("injects chosen skill instructions into the system prompt", () => {
-    const bot = { id: "researcher", name: "Researcher", title: "Research", description: "", instructions: "", emoji: "🔎", color: "#fff",
+    const bot = { id: "researcher", name: "Researcher", handle: "researcher", title: "Research", description: "", instructions: "", emoji: "🔎", color: "#fff",
       model: "model", tools: { webSearch: true, memory: false, codeMode: false, browser: false, askUser: false }, connections: [],
       approval: "ask", skills: [], pinned: false, createdAt: "2026-01-01" } as Bot;
     const prompt = systemPrompt(bot, [], [], "Research the market", ["web_search", "read_page"]);
@@ -43,6 +43,11 @@ describe("file-backed skills and agent profiles", () => {
     expect(agents.map((agent) => agent.name)).toContain("Chief of Staff");
     expect(agents.every((agent) => agent.role && agent.persona && agent.model.providerId && agent.model.modelId
       && agent.skills.length && agent.permissionLevel && agent.expectedOutputFormat)).toBe(true);
+    for (const name of ["Market Researcher", "Competitor Analyst"]) {
+      const agent = agents.find((item) => item.name === name)!;
+      expect(agent.permissionLevel).toBe("controlled");
+      expect(agent.permissionPolicy).toEqual({ allowedToolIds: ["web_search", "read_page", "crawl_site"], maxActionsPerRun: 8 });
+    }
   });
 
   it("keeps the central permission gate authoritative after skill selection", async () => {

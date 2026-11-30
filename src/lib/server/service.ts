@@ -103,7 +103,19 @@ async function seed() {
   }
   const currentNames = new Set((await store.listBots()).map((bot) => bot.name.toLowerCase()));
   for (const profile of loadAgentProfiles()) {
-    if (currentNames.has(profile.name.toLowerCase())) continue;
+    if (currentNames.has(profile.name.toLowerCase())) {
+      // Keep existing seeded profiles' editable persona/model/tools intact,
+      // while applying the explicit research permission policy requested by
+      // this module to already-created research agents.
+      if (profile.permissionLevel === "controlled" && profile.permissionPolicy) {
+        const existing = (await store.listBots()).find((bot) => bot.name.toLowerCase() === profile.name.toLowerCase());
+        if (existing && (existing.permissionLevel !== profile.permissionLevel
+          || JSON.stringify(existing.permissionPolicy ?? {}) !== JSON.stringify(profile.permissionPolicy))) {
+          await updateBot(existing.id, { permissionLevel: profile.permissionLevel, permissionPolicy: profile.permissionPolicy });
+        }
+      }
+      continue;
+    }
     const instructions = `${profile.persona}\n\nExpected output format: ${profile.expectedOutputFormat}`;
     await createBot({
       name: profile.name,
@@ -116,6 +128,7 @@ async function seed() {
       modelProvider: profile.model.providerId,
       skills: profile.skills,
       permissionLevel: profile.permissionLevel,
+      permissionPolicy: profile.permissionPolicy,
       expectedOutputFormat: profile.expectedOutputFormat,
       tools: profile.tools,
       approval: "ask",

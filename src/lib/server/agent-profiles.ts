@@ -1,6 +1,6 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
-import type { BotTools, PermissionLevel } from "@/lib/shared/types";
+import type { BotTools, PermissionLevel, PermissionPolicyConfig } from "@/lib/shared/types";
 import { defaultModelSelection } from "./model-provider";
 
 export interface AgentProfile {
@@ -10,6 +10,7 @@ export interface AgentProfile {
   model: { providerId: string; modelId: string };
   skills: string[];
   permissionLevel: PermissionLevel;
+  permissionPolicy?: PermissionPolicyConfig;
   expectedOutputFormat: string;
   tools: BotTools;
   emoji: string;

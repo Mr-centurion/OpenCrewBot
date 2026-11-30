@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { ensureTaskSchema } from "./db";
 import { bindTaskExecutionContext, executeGated } from "./permissions";
-import { RetryableTaskError, TaskEngine, TaskRepository, type CreateTaskInput } from "./tasks";
+import { buildTaskPrompt, RetryableTaskError, TaskEngine, TaskRepository, type CreateTaskInput } from "./tasks";
 
 const resources: Array<{ client: Client; dir: string }> = [];
 const timestamp = "2026-11-27T09:00:00.000Z";
@@ -50,6 +50,65 @@ describe("durable task engine", () => {
     await engine.runAvailable();
     expect(order).toEqual(["first", "second"]);
     expect((await repository.get("second"))?.status).toBe("succeeded");
+  });
+
+  it("builds task prompts from the full goal, instructions, format, and completed dependency outputs", () => {
+    const prompt = buildTaskPrompt({ goalContext: "Research Acme's market position", title: "Compare pricing",
+      instructions: "Compare Acme pricing with peers.", expectedOutput: "A Markdown comparison table." }, [
+      { title: "Gather sources", status: "succeeded", output: "https://example.test/pricing — listed tiers" },
+      { title: "Failed task", status: "failed", output: "must not appear" },
+    ]);
+    expect(prompt).toContain("Research Acme's market position");
+    expect(prompt).toContain("Compare Acme pricing with peers.");
+    expect(prompt).toContain("A Markdown comparison table.");
+    expect(prompt).toContain("https://example.test/pricing — listed tiers");
+    expect(prompt).not.toContain("must not appear");
+    expect(prompt).toContain("Do not ask clarifying questions.");
+  });
+
+  it("retries question-only output once, then fails with a history reason", async () => {
+    let attempts = 0;
+    let retryReminder = "";
+    const { engine, repository } = await setup({ executor: async (_item, context) => {
+      attempts += 1;
+      retryReminder = context.retryReminder ?? retryReminder;
+      return attempts === 1 ? "Which market do you mean?" : "Could you clarify the intended region?";
+    } });
+    await engine.create([task("question")]);
+    await engine.runAvailable();
+    expect(attempts).toBe(2);
+    expect(retryReminder).toContain("Do not ask clarifying questions");
+    expect(await repository.get("question")).toMatchObject({ status: "failed", error: "Task output remained empty or question-only after one retry." });
+    expect((await engine.history("question")).at(-1)?.reason).toContain("question-only");
+  });
+
+  it("pauses the task timeout while awaiting approval and resumes after approval", async () => {
+    let resolveApproval!: (id: string, approved: boolean) => Promise<void>;
+    let markWaiting!: () => void;
+    const waiting = new Promise<void>((resolve) => { markWaiting = resolve; });
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => { release = resolve; });
+    const { engine, repository } = await setup({ executor: async (_item, context) => {
+      if (_item.id !== "approval-wait") return "independent work completed";
+      resolveApproval = context.onApprovalResolved;
+      await context.onApprovalRequired("tool-call-1");
+      markWaiting();
+      await hold;
+      return "approved work completed";
+    } });
+    await engine.create([task("approval-wait", { timeoutMs: 60, maxRetries: 0 }), task("other-work")]);
+    const worker = engine.runAvailable();
+    await waiting;
+    await new Promise((resolve) => setTimeout(resolve, 90));
+    expect(await repository.get("approval-wait")).toMatchObject({ status: "awaiting-approval" });
+    expect(await repository.get("other-work")).toMatchObject({ status: "succeeded" });
+    await resolveApproval("tool-call-1", true);
+    expect(await repository.get("approval-wait")).toMatchObject({ status: "running" });
+    release();
+    await worker;
+    await engine.runAvailable();
+    expect(await repository.get("approval-wait")).toMatchObject({ status: "succeeded", output: "approved work completed" });
+    expect((await engine.history("approval-wait")).map((event) => event.to)).toContain("awaiting-approval");
   });
 
   it("runs independent tasks in parallel up to the concurrency cap", async () => {

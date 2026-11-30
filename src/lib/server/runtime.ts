@@ -238,15 +238,20 @@ class TurnFolder {
   private modelSelections: Array<{ providerId: string; modelId: string }>;
   private hasFallbacks: boolean;
   private usageWrites: Promise<void>[] = [];
+  private approvalRegistrations = new Map<string, Promise<void>>();
   private estimatedCost = 0;
   private pricingKnown = true;
+  private onApprovalRequired?: (toolCallId: string) => Promise<void>;
+  private onApprovalResolved?: (toolCallId: string, approved: boolean) => Promise<void>;
   private resolveDone!: (m: ChatMessage) => void;
   readonly done = new Promise<ChatMessage>((r) => (this.resolveDone = r));
   finished = false;
 
-  constructor(conversationId: ConversationId, bot: Bot, route?: RouteNote) {
+  constructor(conversationId: ConversationId, bot: Bot, route?: RouteNote, approvalHooks?: Pick<TurnRequest, "onApprovalRequired" | "onApprovalResolved">) {
     this.botId = bot.id;
     this.conversationId = conversationId;
+    this.onApprovalRequired = approvalHooks?.onApprovalRequired;
+    this.onApprovalResolved = approvalHooks?.onApprovalResolved;
     const modelRoute = isMock() ? undefined : resolveModelRoute(bot);
     this.primaryProviderId = isMock() ? "mock" : modelRoute!.primary.providerId;
     this.modelSelections = isMock() ? [] : [modelRoute!.primary, ...modelRoute!.fallbacks];
@@ -324,6 +329,11 @@ class TurnFolder {
         }
         part!.status = "awaiting-approval";
         this.emit(true);
+        if (this.onApprovalRequired) {
+          const registration = this.onApprovalRequired(event.toolCallId);
+          this.approvalRegistrations.set(event.toolCallId, registration);
+          void registration.then(() => this.approvalRegistrations.delete(event.toolCallId), () => this.approvalRegistrations.delete(event.toolCallId));
+        }
         break;
       }
       case "tool_suspended": {
@@ -400,6 +410,19 @@ class TurnFolder {
     this.emit(true);
   }
 
+  async approvalResolved(toolCallId: string, approved: boolean) {
+    const part = this.tool(toolCallId);
+    if (part) {
+      part.status = approved ? "running" : "denied";
+      this.emit(true);
+    }
+    if (this.onApprovalResolved) await this.onApprovalResolved(toolCallId, approved);
+  }
+
+  async waitForApprovalRegistration(toolCallId: string) {
+    await this.approvalRegistrations.get(toolCallId);
+  }
+
   async finish(status: ChatMessage["status"], error?: string) {
     if (this.finished) return;
     this.finished = true;
@@ -435,6 +458,8 @@ export interface TurnRequest {
   actionCount?: number;
   signal?: AbortSignal;
   onActionStarted?: (unsafe: boolean) => Promise<void>;
+  onApprovalRequired?: (toolCallId: string) => Promise<void>;
+  onApprovalResolved?: (toolCallId: string, approved: boolean) => Promise<void>;
 }
 
 /** Queue one turn for one bot in one conversation and resolve with its reply,
@@ -453,10 +478,10 @@ export function runTurn(request: TurnRequest): Promise<ChatMessage | null> {
   return next;
 }
 
-async function executeTurn({ bot, conversationId, content, route, taskId, actionCount = 0, signal, onActionStarted }: TurnRequest): Promise<ChatMessage> {
+async function executeTurn({ bot, conversationId, content, route, taskId, actionCount = 0, signal, onActionStarted, onApprovalRequired, onApprovalResolved }: TurnRequest): Promise<ChatMessage> {
   const latest = (await getBot(bot.id)) ?? bot;
   const k = key(conversationId, latest.id);
-  const folder = new TurnFolder(conversationId, latest, route);
+  const folder = new TurnFolder(conversationId, latest, route, { onApprovalRequired, onApprovalResolved });
   setRunning(conversationId, latest.id, true);
   state.folders.set(k, folder);
   await saveMessage(folder.message);
@@ -468,7 +493,9 @@ async function executeTurn({ bot, conversationId, content, route, taskId, action
   try {
     const session = await sessionFor(latest, conversationId);
     if (taskId && signal && onActionStarted) {
-      unbindTask = bindTaskExecutionContext(session.thread.getId(), { taskId, actionsUsed: actionCount, signal, onActionStarted });
+      const threadId = session.thread.getId();
+      if (!threadId) throw new Error("Task session has no Mastra thread id; refusing to run tools without task permissions.");
+      unbindTask = bindTaskExecutionContext(threadId, { taskId, actionsUsed: actionCount, signal, onActionStarted });
     }
     unsubscribe = session.subscribe((event) => folder.handle(event));
     if (signal) {
@@ -503,9 +530,12 @@ async function executeTurn({ bot, conversationId, content, route, taskId, action
 export async function respondToApproval(conversationId: ConversationId, botId: string, toolCallId: string, approve: boolean) {
   const session = state.sessions.get(key(conversationId, botId));
   if (!session) throw new Error("That request is no longer waiting. The bot may have restarted.");
-  const part = state.folders.get(key(conversationId, botId))?.message.parts.find((p) => p.kind === "tool" && p.toolCallId === toolCallId);
+  const folder = state.folders.get(key(conversationId, botId));
+  await folder?.waitForApprovalRegistration(toolCallId);
+  const part = folder?.message.parts.find((p) => p.kind === "tool" && p.toolCallId === toolCallId);
   await recordApprovalDecision({ toolCallId, approved: approve, botId, conversationId,
     toolId: part?.kind === "tool" ? part.name : "unknown", approver: OWNER_ID });
+  await folder?.approvalResolved(toolCallId, approve);
   await session.respondToToolApproval({ toolCallId, decision: approve ? "approve" : "decline" });
 }
 

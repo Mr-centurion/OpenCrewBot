@@ -1,6 +1,6 @@
 import { createClient, type Client } from "@libsql/client";
 import type { Bot } from "@/lib/shared/types";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ensureTaskSchema } from "./db";
 import { ChiefPlanner, SettingsGoalStore, type ProposedTask } from "./planner";
 import { TaskEngine, TaskRepository } from "./tasks";
@@ -16,7 +16,11 @@ const ts = "2026-11-28T00:00:00.000Z";
 
 function mockPlanner(tasks: ProposedTask[]) {
   // MOCK deterministic plan generation. This fake is used only by tests.
-  return async () => JSON.stringify({ tasks });
+  return async () => JSON.stringify({ tasks: tasks.map((task) => ({
+    instructions: `${task.title} for the requested goal. Gather relevant evidence and report the findings.`,
+    expectedOutput: `A concise Markdown result for ${task.title}, with evidence and unknowns.`,
+    ...task,
+  })) });
 }
 
 async function setup(options: { tasks?: ProposedTask[]; execute?: ConstructorParameters<typeof TaskEngine>[0]["executor"]; bots?: Bot[] } = {}) {
@@ -32,7 +36,7 @@ async function setup(options: { tasks?: ProposedTask[]; execute?: ConstructorPar
   return { client, engine, repository, planner, store };
 }
 
-afterEach(async () => { for (const client of clients.splice(0)) await client.close(); });
+afterEach(async () => { vi.restoreAllMocks(); for (const client of clients.splice(0)) await client.close(); });
 
 describe("Chief of Staff planner", () => {
   it("rejects a plan that references an unknown agent", async () => {
@@ -60,8 +64,60 @@ describe("Chief of Staff planner", () => {
     const { planner, store } = await setup();
     const result = await planner.createGoal("Prepare a launch brief");
     expect((await store.get(result.plan.id))?.taskIds).toEqual(result.plan.taskIds);
-    expect(result.tasks).toHaveLength(1);
+    expect(result.tasks).toHaveLength(2);
     expect(result.tasks[0]).toMatchObject({ status: "pending-approval", requiresApproval: true, goalId: result.plan.id });
+    expect(result.tasks[0]).toMatchObject({ goalContext: "Prepare a launch brief", instructions: expect.any(String), expectedOutput: expect.any(String) });
+  });
+
+  it("accepts independent work in parallel and gives research work a five-minute timeout", async () => {
+    const { planner } = await setup({ tasks: [
+      { title: "Research competitors", agentId: "worker", dependsOn: [], requiresApproval: false },
+      { title: "Draft interview questions", agentId: "worker", dependsOn: [], requiresApproval: false },
+    ] });
+    const result = await planner.createGoal("Prepare an independent research brief");
+    const work = result.tasks.filter((task) => task.id !== result.plan.consolidationTaskId);
+    expect(work.map((task) => task.dependsOn)).toEqual([[], []]);
+    expect(work[0].timeoutMs).toBe(300_000);
+    expect(work[1].timeoutMs).toBe(120_000);
+  });
+
+  it("warns and asks the fake model once to re-plan a needless serial chain", async () => {
+    const { engine, store } = await setup();
+    const serial: ProposedTask[] = [
+      { title: "Research market", agentId: "worker", dependsOn: [], requiresApproval: false },
+      { title: "Research competitors", agentId: "worker", dependsOn: ["Research market"], requiresApproval: false },
+      { title: "Draft findings", agentId: "worker", dependsOn: ["Research competitors"], requiresApproval: false },
+    ];
+    const parallel: ProposedTask[] = serial.map((task) => ({ ...task, dependsOn: [] }));
+    let calls = 0;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const planner = new ChiefPlanner({ engine, store, bots: async () => [bot, worker],
+      generate: async (_goal, _chief, feedback) => {
+        calls += 1;
+        if (calls === 2) expect(feedback).toContain("Re-plan");
+        return JSON.stringify({ tasks: (calls === 1 ? serial : parallel).map((task) => ({
+          instructions: `${task.title} for the requested goal. Gather relevant evidence and report the findings.`,
+          expectedOutput: `A concise Markdown result for ${task.title}, with evidence and unknowns.`,
+          ...task,
+        })) });
+      }, now: () => ts });
+    const result = await planner.createGoal("Research and report");
+    const work = result.tasks.filter((task) => task.id !== result.plan.consolidationTaskId);
+    expect(calls).toBe(2);
+    expect(warn).toHaveBeenCalledOnce();
+    expect(work.map((task) => task.dependsOn)).toEqual([[], [], []]);
+  });
+
+  it("adds a final consolidation task depending on every planned work task", async () => {
+    const { planner } = await setup({ tasks: [
+      { title: "Research pricing", agentId: "worker", dependsOn: [], requiresApproval: false },
+      { title: "Review alternatives", agentId: "worker", dependsOn: [], requiresApproval: false },
+    ] });
+    const result = await planner.createGoal("Prepare a market comparison");
+    const consolidation = result.tasks.find((task) => task.id === result.plan.consolidationTaskId);
+    const workIds = result.tasks.filter((task) => task.id !== consolidation?.id).map((task) => task.id).sort();
+    expect(consolidation?.dependsOn.slice().sort()).toEqual(workIds);
+    expect(consolidation?.status).toBe("pending-approval");
   });
 
   it("approves the plan and queues its tasks", async () => {

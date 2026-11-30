@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { assertAgentToolRegistry, evaluate, executeGated, isGatedTool, redactSummary, registerToolMetadata, type ActionRequest, type BotPolicy } from "./permissions";
+import { assertAgentToolRegistry, bindTaskExecutionContext, evaluate, executeGated, isGatedTool, redactSummary, registerToolMetadata, type ActionRequest, type BotPolicy } from "./permissions";
 import { browserToolMetadata, buildTools, gateToolset } from "./tools";
 import type { Bot } from "@/lib/shared/types";
 
@@ -32,6 +32,23 @@ describe("central permission gate", () => {
     const controlled = policy({ permissionLevel: "controlled", allowedToolIds: ["send_message"], maxActionsPerRun: 2, actionsUsed: 1 });
     expect(evaluate(request, controlled).decision).toBe("allow");
     expect(evaluate(request, { ...controlled, actionsUsed: 2 }).decision).toBe("needs-approval");
+  });
+
+  it("lets research web search run within its per-task limit and requests approval beyond it", async () => {
+    let actions = 0;
+    const remove = bindTaskExecutionContext("research-thread", { taskId: "research-task", actionsUsed: 0,
+      signal: new AbortController().signal, onActionStarted: async () => { actions += 1; } });
+    const controlled = policy({ permissionLevel: "controlled", registeredToolIds: ["web_search"],
+      allowedToolIds: ["web_search"], maxActionsPerRun: 2 });
+    const search = { ...request, conversationId: "research-thread", taskId: "research-task", toolId: "web_search", external: true, sensitive: false };
+    const executor = vi.fn(async () => "results");
+    try {
+      await executeGated(search, executor, controlled, { audit: async () => {} });
+      await executeGated(search, executor, controlled, { audit: async () => {} });
+      await expect(executeGated(search, executor, controlled, { audit: async () => {} })).rejects.toThrow("needs-approval");
+      expect(executor).toHaveBeenCalledTimes(2);
+      expect(actions).toBe(2);
+    } finally { remove(); }
   });
 
   it("full still denies deny-listed tools", () => {

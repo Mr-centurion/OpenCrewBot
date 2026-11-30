@@ -1,5 +1,22 @@
 # Decisions
 
+## 2026-11-30: Keep goal work parallel and represent consolidation in the task graph
+
+- **Decision:** Require exactly one final consolidation task in every planner result. If a model omits it, append one for the Chief; if it supplies one, normalize it as the final task and make its dependencies include every work task. This keeps the dependency edge explicit and visible in task history.
+- **Parallelism check:** Treat a plan with at least three non-consolidation tasks where every pair is transitively ordered as suspiciously serial. Log a static warning and ask the planner for one revision emphasizing only real output dependencies. Reject the result if it remains fully serial. This is a structural heuristic; the model still determines whether an individual dependency is semantically necessary.
+- **Execution:** Hold the consolidation task until all work tasks finish. On full success, replace its prompt with the available outputs and release it through the task engine. If work failed, cancel that dependent task and create the existing partial-deliverable task from successful outputs plus explicit missing-task notes.
+- **Timeout:** Goal work with research, investigation, competitor, market-analysis, source-gathering, or deep-dive titles gets a 300,000 ms timeout; other tasks keep the 120,000 ms task-engine default.
+- **Reason:** Independent work should occupy separate ready slots, and final synthesis must wait for all source work without losing the existing partial-output behavior.
+
+## 2026-11-30: Give task turns complete context and suspend their deadline for approvals
+
+- **Task prompts:** Persist each planned task's 2-4 sentence instructions and expected output format, together with the full goal text. Before invoking `runTurn`, include those fields, successful dependency outputs, and explicit directions to make assumptions instead of asking questions and to cite URLs when search supports factual claims.
+- **Output acceptance:** Treat empty and question-only task replies as invalid. Retry once with a direct reminder while the task remains active; if the retry is still invalid, fail the task and write the reason to task history. Do not automatically repeat after an external or sensitive action; retain the existing fresh-approval rule.
+- **Approval lifecycle:** When the existing Mastra approval event suspends a task turn, persist `awaiting-approval` and pause its active-time deadline. The existing conversation approval path resolves that state after approve or reject; Mastra's decline path remains responsible for preventing rejected tool execution. The goal approval endpoint lists pending tool calls and delegates decisions to that same path.
+- **Worker behavior:** A task parked on approval continues to occupy a concurrency slot but no longer blocks the worker from running other independent tasks. A process restart cannot resume Mastra's suspended session, so an interrupted approval wait fails with a history entry and requires review rather than silently running or reusing an expired approval.
+- **Research permissions:** Seeded Market Researcher and Competitor Analyst profiles use Controlled mode with only `web_search`, `read_page`, and `crawl_site` pre-approved, capped at eight actions per task run. Other tools still request approval; write and send tools are not added to the pre-approved list. Existing bots matching these seeded profile names receive only this permission-policy update.
+- **Reason:** The task title-only prompt caused context-free responses, question-only replies were incorrectly successful, and tool approval consumed the ordinary task deadline without a task-visible status. Reusing `runTurn`, `respondToApproval`, and `executeGated` preserves the existing runtime, approval UX, and permission boundary.
+
 ## 2026-11-28: Select OpenAI-compatible endpoint defaults explicitly
 
 - **Decision:** When an OpenAI-compatible endpoint is configured and Nebius is not, choose the endpoint for new bots, file-backed seeded agents, and legacy bots whose saved provider is unavailable. Keep each legacy bot's original stored configuration intact and attach a visible per-message routing notice.

@@ -7,6 +7,9 @@ export interface CreateTaskInput {
   id?: string;
   goalId?: string;
   title: string;
+  instructions?: string;
+  expectedOutput?: string;
+  goalContext?: string;
   agentId: string;
   conversationId?: string;
   dependsOn?: string[];
@@ -16,14 +19,16 @@ export interface CreateTaskInput {
 }
 
 export interface TaskExecutor {
-  (task: TaskRecord, context: { signal: AbortSignal; actionCount: number; onActionStarted: (unsafe: boolean) => Promise<void> }): Promise<string>;
+  (task: TaskRecord, context: { signal: AbortSignal; actionCount: number; onActionStarted: (unsafe: boolean) => Promise<void>;
+    onApprovalRequired: (toolCallId: string) => Promise<void>; onApprovalResolved: (toolCallId: string, approved: boolean) => Promise<void>; retryReminder?: string }): Promise<string>;
 }
 
 const transitions: Record<TaskStatus, readonly TaskStatus[]> = {
   "pending-approval": ["queued", "cancelled"],
   queued: ["blocked", "running", "cancelled"],
   blocked: ["queued", "cancelled"],
-  running: ["succeeded", "failed", "cancelled", "timed-out", "queued"],
+  running: ["awaiting-approval", "succeeded", "failed", "cancelled", "timed-out", "queued"],
+  "awaiting-approval": ["running", "failed", "cancelled", "timed-out"],
   succeeded: [],
   failed: ["queued", "pending-approval", "cancelled"],
   cancelled: [],
@@ -64,6 +69,11 @@ export class TaskRepository {
       args: [taskId, this.now(), from, to, reason] });
   }
 
+  async note(taskId: string, reason: string): Promise<void> {
+    const task = await this.get(taskId);
+    if (task) await this.event(taskId, task.status, task.status, reason);
+  }
+
   async createMany(inputs: CreateTaskInput[]): Promise<TaskRecord[]> {
     if (!inputs.length) throw new Error("At least one task is required.");
     const existing = await this.list();
@@ -101,6 +111,9 @@ export class TaskRepository {
       // A new prerequisite cannot be complete yet, so dependent tasks remain blocked.
       const status: TaskStatus = input.requiresApproval ? "pending-approval" : deps.length && !allSucceeded ? "blocked" : "queued";
       return { id: input.id!, goalId: input.goalId, title: input.title.trim(), agentId: input.agentId,
+        instructions: input.instructions?.trim() || `Complete the task: ${input.title.trim()}.`,
+        expectedOutput: input.expectedOutput?.trim() || "A clear, complete result that directly addresses the task.",
+        goalContext: input.goalContext,
         conversationId: input.conversationId ?? `task:${input.id}`, dependsOn: deps, status, createdAt: now,
         startedAt: null, finishedAt: null, output: null, error: null, retryCount: 0, maxRetries: input.maxRetries ?? 2,
         timeoutMs: input.timeoutMs ?? 120_000, requiresApproval: input.requiresApproval ?? false,
@@ -120,7 +133,7 @@ export class TaskRepository {
       if (!canTransition(task.status, status)) throw new Error(`Illegal task transition: ${task.status} -> ${status}.`);
       const terminal = ["succeeded", "failed", "cancelled", "timed-out"].includes(status);
       const next: TaskRecord = { ...task, ...patch, status,
-        startedAt: status === "running" ? (patch.startedAt ?? this.now()) : task.startedAt,
+        startedAt: status === "running" ? (task.startedAt ?? patch.startedAt ?? this.now()) : task.startedAt,
         finishedAt: terminal ? (patch.finishedAt ?? this.now()) : null };
       await persistTask(await this.client(), next);
       await this.event(id, task.status, status, reason);
@@ -165,7 +178,7 @@ export class TaskRepository {
     return this.withTaskLock(id, async () => {
       const task = await this.get(id);
       if (!task) throw new Error("Task not found.");
-      if (task.status === "running") {
+      if (task.status === "running" || task.status === "awaiting-approval") {
         const next = { ...task, cancelRequested: true };
         await persistTask(await this.client(), next);
         return next;
@@ -180,6 +193,12 @@ export class TaskRepository {
 
   async recoverInterrupted(): Promise<void> {
     for (const task of await this.list()) {
+      if (task.status === "awaiting-approval") {
+        await this.transition(task.id, "failed", "Approval wait was interrupted by a server restart; the pending action was not resumed.", {
+          error: "Approval wait ended during restart. Review the task and start it again if needed.",
+        });
+        continue;
+      }
       if (task.status !== "running") continue;
       if (task.cancelRequested) {
         await this.transition(task.id, "cancelled", "Task cancellation was pending when the process stopped.", { error: "Task cancelled." });
@@ -203,6 +222,13 @@ export class TaskRepository {
 
 export class RetryableTaskError extends Error {}
 
+export function isQuestionOnlyOutput(output: string): boolean {
+  const text = output.trim().replace(/^(?:[-*+]\s+|>\s*)/gm, "").trim();
+  if (!text) return true;
+  const sentences = text.split(/(?<=[.!?])\s+/).filter(Boolean);
+  return sentences.length > 0 && sentences.every((sentence) => sentence.trim().endsWith("?"));
+}
+
 function retryable(error: unknown): boolean {
   return error instanceof RetryableTaskError || (error instanceof Error && /ECONNRESET|ETIMEDOUT|429|rate limit|temporarily unavailable|fetch failed/i.test(error.message));
 }
@@ -221,7 +247,7 @@ export class TaskEngine {
   private readonly concurrency: number;
   private readonly now: () => string;
   private readonly backoffMs: (retryCount: number) => number;
-  private readonly active = new Map<string, { controller: AbortController; cancel: () => void; promise: Promise<void> }>();
+  private readonly active = new Map<string, { controller: AbortController; cancel: () => void; promise: Promise<void>; awaitingApproval: boolean }>();
   private pumpPromise: Promise<void> | null = null;
   private loop: Promise<void> | null = null;
   private stopping = false;
@@ -239,6 +265,7 @@ export class TaskEngine {
   async get(id: string) { return this.repository.get(id); }
   async list() { return this.repository.list(); }
   async history(id: string) { return this.repository.history(id); }
+  async patch(id: string, patch: Partial<TaskRecord>) { return this.repository.patch(id, patch); }
   async approve(id: string) { const task = await this.repository.approve(id); void this.runAvailable(); return task; }
   async approveMany(ids: string[]) {
     const approved = [];
@@ -253,7 +280,7 @@ export class TaskEngine {
 
   async cancel(id: string): Promise<TaskRecord> {
     const task = await this.repository.cancel(id);
-    if (task.status === "running") {
+    if (task.status === "running" || task.status === "awaiting-approval") {
       const active = this.active.get(id);
       active?.cancel();
       if (active) await active.promise;
@@ -270,23 +297,30 @@ export class TaskEngine {
   }
 
   private async pump(): Promise<void> {
-    const tasks = await this.repository.list();
-    const byId = new Map(tasks.map((task) => [task.id, task]));
-    for (const task of tasks) {
-      if (task.status !== "queued" && task.status !== "blocked") continue;
-      const dependencies = task.dependsOn.map((id) => byId.get(id));
-      const ready = dependencies.every((dependency) => dependency?.status === "succeeded");
-      if (!ready && task.status === "queued") await this.repository.transition(task.id, "blocked", "A prerequisite is not complete.");
-      else if (ready && task.status === "blocked") await this.repository.transition(task.id, "queued", "All prerequisites succeeded.");
+    while (true) {
+      const tasks = await this.repository.list();
+      const byId = new Map(tasks.map((task) => [task.id, task]));
+      for (const task of tasks) {
+        if (task.status !== "queued" && task.status !== "blocked") continue;
+        const dependencies = task.dependsOn.map((id) => byId.get(id));
+        const ready = dependencies.every((dependency) => dependency?.status === "succeeded");
+        if (!ready && task.status === "queued") await this.repository.transition(task.id, "blocked", "A prerequisite is not complete.");
+        else if (ready && task.status === "blocked") await this.repository.transition(task.id, "queued", "All prerequisites succeeded.");
+      }
+      const refreshed = await this.repository.list();
+      const slots = this.concurrency - this.active.size;
+      const candidates = refreshed.filter((task) => task.status === "queued" && !this.active.has(task.id)
+        && (!task.nextAttemptAt || task.nextAttemptAt <= this.now())
+        && task.dependsOn.every((id) => refreshed.find((item) => item.id === id)?.status === "succeeded"));
+      for (const task of candidates.slice(0, Math.max(0, slots))) this.launch(task);
+
+      const active = [...this.active.values()];
+      if (!active.length || active.every((entry) => entry.awaitingApproval)) return;
+      await Promise.race([
+        Promise.race(active.map((entry) => entry.promise)),
+        new Promise((resolve) => setTimeout(resolve, 25)),
+      ]);
     }
-    const refreshed = await this.repository.list();
-    const slots = this.concurrency - this.active.size;
-    const candidates = refreshed.filter((task) => task.status === "queued" && !this.active.has(task.id)
-      && (!task.nextAttemptAt || task.nextAttemptAt <= this.now())
-      && task.dependsOn.every((id) => refreshed.find((item) => item.id === id)?.status === "succeeded"));
-    const launched = candidates.slice(0, Math.max(0, slots)).map((task) => this.launch(task));
-    await Promise.all(launched);
-    if (launched.length) await this.pump();
   }
 
   private launch(task: TaskRecord): Promise<void> {
@@ -294,7 +328,7 @@ export class TaskEngine {
     let resolveCancelled!: () => void;
     const cancelled = new Promise<void>((resolve) => { resolveCancelled = resolve; });
     const promise = this.execute(task, controller, cancelled).finally(() => { this.active.delete(task.id); });
-    this.active.set(task.id, { controller, cancel: () => { controller.abort(); resolveCancelled(); }, promise });
+    this.active.set(task.id, { controller, cancel: () => { controller.abort(); resolveCancelled(); }, promise, awaitingApproval: false });
     return promise;
   }
 
@@ -305,19 +339,68 @@ export class TaskEngine {
       return;
     }
     const running = await this.repository.transition(task.id, "running", "Task worker started.", { error: null, cancelRequested: false });
-    let timeout: ReturnType<typeof setTimeout> | undefined;
-    const taskTimeout = new Promise<"timeout">((resolve) => { timeout = setTimeout(() => resolve("timeout"), running.timeoutMs); });
-    const execution = Promise.resolve().then(() => this.executor(running, {
+    let remainingMs = running.timeoutMs;
+    let timerStartedAt = 0;
+    let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
+    let resolveTimeout!: () => void;
+    const taskTimeout = new Promise<"timeout">((resolve) => {
+      resolveTimeout = () => resolve("timeout");
+    });
+    const startTimer = () => {
+      timerStartedAt = Date.now();
+      timeoutHandle = setTimeout(resolveTimeout, remainingMs);
+    };
+    const pauseTimer = () => {
+      if (timeoutHandle) clearTimeout(timeoutHandle);
+      timeoutHandle = undefined;
+      remainingMs = Math.max(1, remainingMs - (Date.now() - timerStartedAt));
+    };
+    const pendingApprovals = new Set<string>();
+    startTimer();
+    const executeOnce = (retryReminder?: string) => Promise.resolve().then(() => this.executor(running, {
       signal: controller.signal,
       actionCount: running.actionCount,
       onActionStarted: (unsafe) => this.repository.recordAction(running.id, unsafe),
+      onApprovalRequired: async (toolCallId) => {
+        if (pendingApprovals.has(toolCallId)) return;
+        if (!pendingApprovals.size) pauseTimer();
+        pendingApprovals.add(toolCallId);
+        const active = this.active.get(running.id);
+        if (active) active.awaitingApproval = true;
+        const latest = await this.repository.get(running.id);
+        if (latest?.status === "running") await this.repository.transition(running.id, "awaiting-approval", `Waiting for approval of tool call ${toolCallId}.`);
+      },
+      onApprovalResolved: async (toolCallId, _approved) => {
+        pendingApprovals.delete(toolCallId);
+        if (pendingApprovals.size) return;
+        const active = this.active.get(running.id);
+        if (active) active.awaitingApproval = false;
+        const latest = await this.repository.get(running.id);
+        if (latest?.status === "awaiting-approval" && !latest.cancelRequested) {
+          await this.repository.transition(running.id, "running", "Approval decision received; task resumed.");
+          startTimer();
+        }
+      },
+      retryReminder,
     })).then((output) => ({ kind: "success" as const, output }), (error: unknown) => ({ kind: "error" as const, error }));
-    const result = await Promise.race([execution, taskTimeout, cancelled.then(() => "cancelled" as const)]);
-    if (timeout) clearTimeout(timeout);
+    let result = await Promise.race([executeOnce(), taskTimeout, cancelled.then(() => "cancelled" as const)]);
+    if (result !== "timeout" && result !== "cancelled" && result.kind === "success" && isQuestionOnlyOutput(result.output)) {
+      const latest = await this.repository.get(task.id);
+      if (!latest?.hasUnsafeAction && !controller.signal.aborted) {
+        await this.repository.note(task.id, "Task returned an empty or question-only response; retrying once with an instruction to proceed.");
+        result = await Promise.race([executeOnce("The prior response was empty or only asked a question. Do not ask clarifying questions; make reasonable assumptions, state them, and complete the task."), taskTimeout, cancelled.then(() => "cancelled" as const)]);
+        if (result !== "timeout" && result !== "cancelled" && result.kind === "success" && isQuestionOnlyOutput(result.output)) {
+          result = { kind: "error", error: new Error("Task output remained empty or question-only after one retry.") };
+        }
+      } else {
+        result = { kind: "error", error: new Error("Task output was empty or question-only after an external or sensitive action; retry requires fresh approval.") };
+      }
+    }
+    if (timeoutHandle) clearTimeout(timeoutHandle);
     if (result === "timeout") {
       controller.abort();
       const latest = await this.repository.get(task.id);
-      if (latest?.status === "running") {
+      if (latest?.status === "running" || latest?.status === "awaiting-approval") {
         const timedOut = await this.repository.transition(task.id, "timed-out", `Task exceeded ${running.timeoutMs}ms.`, { error: "Task timed out." });
         if (!timedOut.hasUnsafeAction && timedOut.retryCount < timedOut.maxRetries) await this.autoRetry(timedOut);
       }
@@ -325,11 +408,11 @@ export class TaskEngine {
     }
     if (result === "cancelled" || controller.signal.aborted) {
       const latest = await this.repository.get(task.id);
-      if (latest?.status === "running") await this.repository.transition(task.id, "cancelled", "Task cancellation stopped further tool execution.", { cancelRequested: true, error: "Task cancelled." });
+      if (latest?.status === "running" || latest?.status === "awaiting-approval") await this.repository.transition(task.id, "cancelled", "Task cancellation stopped further tool execution.", { cancelRequested: true, error: "Task cancelled." });
       return;
     }
     const latest = await this.repository.get(task.id);
-    if (!latest || latest.status !== "running") return;
+    if (!latest || (latest.status !== "running" && latest.status !== "awaiting-approval")) return;
     if (result.kind === "success") {
       await this.repository.transition(task.id, "succeeded", "Task completed.", { output: result.output, error: null });
       return;
@@ -369,12 +452,29 @@ export class TaskEngine {
 
 let productionEngine: TaskEngine | undefined;
 
-async function runTaskTurn(task: TaskRecord, context: { signal: AbortSignal; actionCount: number; onActionStarted: (unsafe: boolean) => Promise<void> }): Promise<string> {
+export function buildTaskPrompt(task: Pick<TaskRecord, "goalContext" | "title" | "instructions" | "expectedOutput">, dependencies: Array<Pick<TaskRecord, "title" | "output" | "status">>, retryReminder?: string): string {
+  const completed = dependencies.filter((dependency) => dependency.status === "succeeded");
+  return [
+    `FULL GOAL:\n${task.goalContext?.trim() || "No goal context was stored for this legacy task."}`,
+    `TASK:\n${task.title}`,
+    `INSTRUCTIONS:\n${task.instructions}`,
+    `EXPECTED OUTPUT FORMAT:\n${task.expectedOutput}`,
+    `COMPLETED DEPENDENCY OUTPUTS:\n${completed.length ? completed.map((dependency) => `--- ${dependency.title} ---\n${dependency.output ?? "(no output)"}`).join("\n\n") : "None."}`,
+    "Do not ask clarifying questions. Make reasonable assumptions, state them, and complete the task. Cite sources (URLs) for factual claims when you used search.",
+    retryReminder ? `RETRY REMINDER:\n${retryReminder}` : "",
+  ].filter(Boolean).join("\n\n");
+}
+
+async function runTaskTurn(task: TaskRecord, context: { signal: AbortSignal; actionCount: number; onActionStarted: (unsafe: boolean) => Promise<void>;
+  onApprovalRequired: (toolCallId: string) => Promise<void>; onApprovalResolved: (toolCallId: string, approved: boolean) => Promise<void>; retryReminder?: string }): Promise<string> {
   const { runTurn } = await import("./runtime");
   const bot = await getBot(task.agentId);
   if (!bot) throw new Error(`Assigned agent ${task.agentId} no longer exists.`);
-  const reply = await runTurn({ bot, conversationId: task.conversationId, content: task.title, taskId: task.id,
-    actionCount: context.actionCount, signal: context.signal, onActionStarted: context.onActionStarted });
+  const dependencies = await Promise.all(task.dependsOn.map((dependencyId) => taskEngine().get(dependencyId)));
+  const reply = await runTurn({ bot, conversationId: task.conversationId,
+    content: buildTaskPrompt(task, dependencies.filter((dependency): dependency is TaskRecord => Boolean(dependency)), context.retryReminder), taskId: task.id,
+    actionCount: context.actionCount, signal: context.signal, onActionStarted: context.onActionStarted,
+    onApprovalRequired: context.onApprovalRequired, onApprovalResolved: context.onApprovalResolved });
   if (!reply) throw new Error("Task turn was cancelled before it started.");
   if (reply.status === "error") {
     const message = reply.error ?? "Agent turn failed.";

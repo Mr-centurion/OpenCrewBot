@@ -2,6 +2,16 @@
 
 ## 2026-11-30
 
+- Improved Chief Planner instructions and validation to keep independent work parallel, ask once for a revised plan when three or more work tasks form a fully serial chain, and ensure a final consolidation task depends on every work task.
+- Released consolidation only after successful prerequisite outputs are available; retained partial deliverables when work fails. Goal research tasks now default to a 300,000 ms timeout.
+- Added fake-model tests for independent plans, serial-plan replanning, consolidation dependencies, and research timeouts.
+- Planner tasks now require 2-4 subject-specific instruction sentences and an expected output format; durable tasks persist those fields and the full goal context.
+- Task turns include completed dependency outputs and guidance to proceed with reasonable assumptions and cite sources used in search. Empty or question-only results retry once, then fail with a task-history reason; automatic retry remains blocked after unsafe actions.
+- Added persisted `awaiting-approval` task status, task/goal pending-approval API, and approval-time deadline pausing through the existing Mastra response path. The worker can continue independent tasks while an approval is pending.
+- Seeded Market Researcher and Competitor Analyst agents now pre-approve only search/read tools for up to eight actions per task run; write and send tools still require approval. Research tasks use a five-minute default timeout.
+
+## 2026-11-30
+
 - Added a minimal Goals view reachable from the sidebar, backed by the existing goal and task APIs. It creates and approves plans, cancels unfinished tasks, polls running plans, displays expandable outputs/errors and task history, accepts mid-run instructions, and shows the final or partial deliverable with the active LIVE/MOCK label.
 - Added client API wrappers for goal creation, retrieval, approval, instructions, task retrieval, and cancellation, with a focused dependency-label test.
 
@@ -34,7 +44,6 @@
 - Recorded audited repository facts and current LIVE/MOCK behavior; documented permission-gate, task-persistence, provider, and memory provenance gaps as follow-up work.
 - No application code or runtime behavior changed in this entry.
 # 2026-11-26
-
 - Added Vitest and `npm test`; added a focused central permission gate with explicit tool metadata, safe ask-first bot defaults, SQLite permission audit records, and redaction.
 - Routed built-in tool and connector tool execution through the permission gate while preserving Mastra approval responses.
 - Added permission policy tests covering denial, approval, limits, allowlists, unknown tools, audit writes, and secret redaction.

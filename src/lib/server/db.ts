@@ -103,7 +103,13 @@ export async function persistTask(client: Client, task: TaskRecord): Promise<voi
 
 export async function readTaskRows(client: Client): Promise<TaskRecord[]> {
   const result = await client.execute("SELECT data FROM tasks ORDER BY created_at, id");
-  return result.rows.map((row) => JSON.parse(String(row.data)) as TaskRecord);
+  return result.rows.map((row) => {
+    const task = JSON.parse(String(row.data)) as TaskRecord;
+    return { ...task,
+      instructions: task.instructions ?? `Complete the task: ${task.title}.`,
+      expectedOutput: task.expectedOutput ?? "A clear, complete result that directly addresses the task.",
+    };
+  });
 }
 
 export function db(): Promise<Client> {

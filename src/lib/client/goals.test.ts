@@ -3,7 +3,8 @@ import { goalTaskDependencies } from "./goals";
 import type { TaskRecord } from "@/lib/shared/types";
 
 const task = (id: string, title: string, dependsOn: string[] = []): TaskRecord => ({
-  id, goalId: "goal", title, agentId: "agent", conversationId: "dm:agent", dependsOn, status: "queued",
+  id, goalId: "goal", title, instructions: `Work on ${title}. Report the result.`, expectedOutput: "A concise result.",
+  agentId: "agent", conversationId: "dm:agent", dependsOn, status: "queued",
   createdAt: "2026-11-30T00:00:00.000Z", startedAt: null, finishedAt: null, output: null, error: null,
   retryCount: 0, maxRetries: 2, timeoutMs: 1000, requiresApproval: true, cancelRequested: false, actionCount: 0,
   hasUnsafeAction: false, nextAttemptAt: null,
