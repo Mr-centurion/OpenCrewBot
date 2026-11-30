@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-30
+
+- Added a minimal Goals view reachable from the sidebar, backed by the existing goal and task APIs. It creates and approves plans, cancels unfinished tasks, polls running plans, displays expandable outputs/errors and task history, accepts mid-run instructions, and shows the final or partial deliverable with the active LIVE/MOCK label.
+- Added client API wrappers for goal creation, retrieval, approval, instructions, task retrieval, and cancellation, with a focused dependency-label test.
+
 ## 2026-11-28
 
 - Made OpenAI-compatible endpoint defaults configurable with `OPENAI_COMPATIBLE_MODEL` and `OPENAI_COMPATIBLE_FALLBACK_MODEL`; new bots and seeded profiles use that provider when it is the only configured live provider.

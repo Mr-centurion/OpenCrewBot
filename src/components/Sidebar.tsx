@@ -1,7 +1,7 @@
 "use client";
 
 import clsx from "clsx";
-import { MoreHorizontal, PanelLeft, Pin, Plug, Plus, Search, Settings, X } from "lucide-react";
+import { ListTodo, MoreHorizontal, PanelLeft, Pin, Plug, Plus, Search, Settings, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "@/lib/client/api";
 import { timeLabel } from "@/lib/client/format";
@@ -204,7 +204,7 @@ function SidebarFooter() {
 }
 
 export function Sidebar() {
-  const { state, setPanel, setSidebarOpen } = useApp();
+  const { state, setPanel, setSidebarOpen, view, setView } = useApp();
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
   const [newMenu, setNewMenu] = useState(false);
@@ -291,6 +291,13 @@ export function Sidebar() {
       )}
 
       <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto px-3 pb-4">
+        <li>
+          <button type="button" onClick={() => setView("goals")} aria-current={view === "goals" ? "page" : undefined}
+            className={clsx("flex w-full items-center gap-3 rounded-2xl px-3 py-2.5 text-left text-[14px] transition-colors", view === "goals" ? "bg-active text-ink" : "text-mute hover:bg-hover hover:text-ink")}>
+            <ListTodo size={18} />
+            <span>Goals</span>
+          </button>
+        </li>
         {!state.loaded && <p className="px-3 py-6 text-sm text-mute">Loading…</p>}
         {rows.map((row) => (
           <RowItem key={`${row.kind}:${row.id}`} row={row} />

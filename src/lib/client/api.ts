@@ -11,7 +11,25 @@ import type {
   ModelOption,
   Room,
   RoomInput,
+  TaskEvent,
+  TaskRecord,
 } from "@/lib/shared/types";
+
+export interface GoalPlanClient {
+  id: string;
+  goal: string;
+  chiefBotId: string;
+  taskIds: string[];
+  deliverableTaskId?: string;
+  status: "pending-approval" | "running" | "complete" | "partial";
+  instructionHistory: Array<{ instruction: string; timestamp: string }>;
+}
+export interface GoalViewClient {
+  plan: GoalPlanClient;
+  tasks: TaskRecord[];
+  history: Array<{ taskId: string; events: TaskEvent[] }>;
+  deliverable: TaskRecord | null;
+}
 
 async function call<T>(path: string, init?: RequestInit & { json?: unknown }): Promise<T> {
   const res = await fetch(path, {
@@ -65,4 +83,10 @@ export const api = {
     call<{ server: McpServer }>("/api/connections/mcp", { method: "POST", json: input }),
   removeMcpServer: (id: string) => call(`/api/connections/mcp/${id}`, { method: "DELETE" }),
   testMcpServer: (id: string) => call<{ tools: number }>(`/api/connections/mcp/${id}/test`, { method: "POST" }),
+  createGoal: (goal: string) => call<{ goal: GoalViewClient }>("/api/goals", { method: "POST", json: { goal } }),
+  getGoal: (id: string) => call<{ goal: GoalViewClient }>(`/api/goals/${encodeURIComponent(id)}`),
+  approveGoal: (id: string) => call<{ goal: GoalViewClient }>(`/api/goals/${encodeURIComponent(id)}/approve`, { method: "POST" }),
+  instructGoal: (id: string, instruction: string) => call<{ goal: GoalViewClient }>(`/api/goals/${encodeURIComponent(id)}/instruction`, { method: "POST", json: { instruction } }),
+  getTask: (id: string) => call<{ task: TaskRecord; history: TaskEvent[] }>(`/api/tasks/${encodeURIComponent(id)}`),
+  cancelTask: (id: string) => call<{ task: TaskRecord }>(`/api/tasks/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
 };
