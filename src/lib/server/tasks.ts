@@ -356,6 +356,7 @@ export class TaskEngine {
       remainingMs = Math.max(1, remainingMs - (Date.now() - timerStartedAt));
     };
     const pendingApprovals = new Set<string>();
+    let rejectedApprovalCount = 0;
     startTimer();
     const executeOnce = (retryReminder?: string) => Promise.resolve().then(() => this.executor(running, {
       signal: controller.signal,
@@ -370,8 +371,12 @@ export class TaskEngine {
         const latest = await this.repository.get(running.id);
         if (latest?.status === "running") await this.repository.transition(running.id, "awaiting-approval", `Waiting for approval of tool call ${toolCallId}.`);
       },
-      onApprovalResolved: async (toolCallId, _approved) => {
+      onApprovalResolved: async (toolCallId, approved) => {
         pendingApprovals.delete(toolCallId);
+        if (!approved) {
+          rejectedApprovalCount += 1;
+          await this.repository.note(running.id, `User rejected tool call ${toolCallId}; the action was not executed.`);
+        }
         if (pendingApprovals.size) return;
         const active = this.active.get(running.id);
         if (active) active.awaitingApproval = false;
@@ -414,7 +419,10 @@ export class TaskEngine {
     const latest = await this.repository.get(task.id);
     if (!latest || (latest.status !== "running" && latest.status !== "awaiting-approval")) return;
     if (result.kind === "success") {
-      await this.repository.transition(task.id, "succeeded", "Task completed.", { output: result.output, error: null });
+      const rejectionNote = "A requested tool action was rejected by the user and was not executed.";
+      const output = rejectedApprovalCount && !/rejected.*action|action.*rejected/i.test(result.output)
+        ? `${result.output.trim()}\n\nNote: ${rejectionNote}` : result.output;
+      await this.repository.transition(task.id, "succeeded", "Task completed.", { output, error: null });
       return;
     }
     const message = result.error instanceof Error ? result.error.message : String(result.error);

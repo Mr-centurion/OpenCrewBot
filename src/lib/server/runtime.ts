@@ -536,7 +536,8 @@ export async function respondToApproval(conversationId: ConversationId, botId: s
   await recordApprovalDecision({ toolCallId, approved: approve, botId, conversationId,
     toolId: part?.kind === "tool" ? part.name : "unknown", approver: OWNER_ID });
   await folder?.approvalResolved(toolCallId, approve);
-  await session.respondToToolApproval({ toolCallId, decision: approve ? "approve" : "decline" });
+  await session.respondToToolApproval({ toolCallId, decision: approve ? "approve" : "decline",
+    ...approve ? {} : { declineContext: { reason: "The user rejected this action. It was not executed." } } });
 }
 
 export async function answerQuestion(conversationId: ConversationId, botId: string, toolCallId: string, answer: string) {

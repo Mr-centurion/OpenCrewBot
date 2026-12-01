@@ -2,7 +2,7 @@ import { createClient, type Client } from "@libsql/client";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ensureTaskSchema } from "./db";
 import { bindTaskExecutionContext, executeGated } from "./permissions";
 import { buildTaskPrompt, RetryableTaskError, TaskEngine, TaskRepository, type CreateTaskInput } from "./tasks";
@@ -109,6 +109,60 @@ describe("durable task engine", () => {
     await engine.runAvailable();
     expect(await repository.get("approval-wait")).toMatchObject({ status: "succeeded", output: "approved work completed" });
     expect((await engine.history("approval-wait")).map((event) => event.to)).toContain("awaiting-approval");
+  });
+
+  it("continues successfully after a rejected tool action and records the rejection", async () => {
+    let rejected = false;
+    let resolveToolDecision!: (toolCallId: string, approved: boolean) => Promise<void>;
+    let signalAwaiting!: () => void;
+    let releaseTurn!: () => void;
+    const awaiting = new Promise<void>((resolve) => { signalAwaiting = resolve; });
+    const turnGate = new Promise<void>((resolve) => { releaseTurn = resolve; });
+    const toolExecutor = vi.fn();
+    const { engine, repository } = await setup({ executor: async (_item, context) => {
+      resolveToolDecision = context.onApprovalResolved;
+      await context.onApprovalRequired("tool-call-rejected");
+      signalAwaiting();
+      await turnGate;
+      if (!rejected) toolExecutor();
+      return "Completed the remaining work with available information.";
+    } });
+    await engine.create([task("rejected-action", { maxRetries: 0 })]);
+    const worker = engine.runAvailable();
+    await awaiting;
+    rejected = true;
+    await resolveToolDecision("tool-call-rejected", false);
+    releaseTurn();
+    await worker;
+    await engine.runAvailable();
+
+    expect(toolExecutor).not.toHaveBeenCalled();
+    expect(await repository.get("rejected-action")).toMatchObject({ status: "succeeded", actionCount: 0 });
+    expect((await repository.get("rejected-action"))?.output).toContain("rejected by the user and was not executed");
+    expect((await engine.history("rejected-action")).some((event) => event.reason.includes("User rejected tool call"))).toBe(true);
+  });
+
+  it("does not resume an unanswered approval when a task is cancelled", async () => {
+    let signalAwaiting!: () => void;
+    let providerCalls = 0;
+    const awaiting = new Promise<void>((resolve) => { signalAwaiting = resolve; });
+    const toolExecutor = vi.fn();
+    const { engine, repository } = await setup({ executor: async (_item, context) => {
+      providerCalls += 1;
+      await context.onApprovalRequired("pending-tool-call");
+      signalAwaiting();
+      await new Promise<void>((resolve) => context.signal.addEventListener("abort", () => resolve(), { once: true }));
+      if (!context.signal.aborted) toolExecutor();
+      return "should not complete";
+    } });
+    await engine.create([task("cancel-approval", { maxRetries: 0 })]);
+    void engine.runAvailable();
+    await awaiting;
+    expect(await repository.get("cancel-approval")).toMatchObject({ status: "awaiting-approval" });
+    await engine.cancel("cancel-approval");
+    expect(providerCalls).toBe(1);
+    expect(toolExecutor).not.toHaveBeenCalled();
+    expect(await repository.get("cancel-approval")).toMatchObject({ status: "cancelled" });
   });
 
   it("runs independent tasks in parallel up to the concurrency cap", async () => {
