@@ -22,6 +22,8 @@ import { buildConnectorTools, connectionsVersion } from "./connectors";
 import { systemPrompt } from "./prompt";
 import { buildTools, toolCategory, toolLabel, toolPreview, toolSources } from "./tools";
 import { browserToolMetadata, gateToolset } from "./tools";
+import { isGoogleGenerativeLanguageEndpoint } from "./config";
+import { toolsForModelProvider } from "./model-tool-schemas";
 import { bindTaskExecutionContext, evaluate, recordApprovalDecision, registerToolMetadata, registeredTools, type BotPolicy } from "./permissions";
 
 // ── shared state that must survive Next.js hot reloads ─────────────────
@@ -119,7 +121,7 @@ async function buildRuntime(bot: Bot): Promise<BotRuntime> {
     instructions: ({ requestContext }) => systemPrompt(holder.bot, capabilities, builtIn.instructions,
       String(requestContext.getRaw("opencrewbot.taskText") ?? ""), availableToolIds),
     model: () => resolveAgentModel(holder.bot, isMock()),
-    tools: agentTools,
+    tools: toolsForModelProvider(agentTools, !isMock() && isGoogleGenerativeLanguageEndpoint()),
     memory,
   });
   const browser = await createBrowser(bot);
