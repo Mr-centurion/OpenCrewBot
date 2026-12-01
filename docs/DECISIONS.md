@@ -1,5 +1,13 @@
 # Decisions
 
+## 2026-12-01: Route Google's compatible endpoint through native Gemini support
+
+- **Finding:** The configured OpenAI-compatible model parser reads `extra_content.google.thought_signature` into provider metadata keyed as `openaiCompatible`, while its request serializer looks for `providerOptions.google.thoughtSignature`. A strict fake endpoint confirmed the next request omitted the signature and was rejected with HTTP 400.
+- **Decision:** When `OPENAI_COMPATIBLE_BASE_URL` is Google's Generative Language `/vNbeta/openai/` endpoint, resolve the configured model ID to Mastra's native `google/<model>` model. Mastra bundles its Google adapter, so no new package dependency is required; its native request/response mapping preserves signatures. Other endpoint URLs continue using the existing OpenAI-compatible config.
+- **Credential:** Google native routing requires `GOOGLE_GENERATIVE_AI_API_KEY`; the OpenAI-compatible key is not substituted. The app reports Google as unavailable until this variable is configured and returns a targeted configuration error when model construction is attempted without it.
+- **Error handling:** The Google-specific fetch wrapper buffers only non-2xx Google responses and redacts configured secrets before returning them to the SDK, preventing raw error bodies from reaching Mastra's error logger. Successful requests and streams pass through unchanged. App-visible errors keep their status and sanitized response body.
+- **Verification:** Fake strict-provider tests cover signature round-tripping, missing-signature rejection and redaction, and unchanged generic OpenAI-compatible model construction. Live Google authentication and tool execution remain unverified.
+
 ## 2026-11-30: Keep goal work parallel and represent consolidation in the task graph
 
 - **Decision:** Require exactly one final consolidation task in every planner result. If a model omits it, append one for the Chief; if it supplies one, normalize it as the final task and make its dependencies include every work task. This keeps the dependency edge explicit and visible in task history.
@@ -16,6 +24,14 @@
 - **Worker behavior:** A task parked on approval continues to occupy a concurrency slot but no longer blocks the worker from running other independent tasks. A process restart cannot resume Mastra's suspended session, so an interrupted approval wait fails with a history entry and requires review rather than silently running or reusing an expired approval.
 - **Research permissions:** Seeded Market Researcher and Competitor Analyst profiles use Controlled mode with only `web_search`, `read_page`, and `crawl_site` pre-approved, capped at eight actions per task run. Other tools still request approval; write and send tools are not added to the pre-approved list. Existing bots matching these seeded profile names receive only this permission-policy update.
 - **Reason:** The task title-only prompt caused context-free responses, question-only replies were incorrectly successful, and tool approval consumed the ordinary task deadline without a task-visible status. Reusing `runTurn`, `respondToApproval`, and `executeGated` preserves the existing runtime, approval UX, and permission boundary.
+
+## 2026-12-01: Preserve provider-valid results for rejected task tools
+
+- **Mastra history:** The application persists the approval card separately and calls `Session.respondToToolApproval`. Mastra 1.76 resumes the suspended run and persists the declined tool invocation with its original tool-call ID and the supplied rejection reason; its message adapter turns this into the corresponding tool result for the next provider request. The app now supplies the explicit reason “The user rejected this action. It was not executed.” rather than relying on Mastra's generic default.
+- **Validation:** A fake OpenAI-compatible provider test exercises an actual Mastra `AgentController` session, rejects an approval, and rejects any next request containing an unmatched tool call or tool result. It verifies the next request contains the matching result and the tool executor spy remains unused. A pending approval causes no follow-up provider call before the decision; cancelling the task aborts its session instead of resuming the call.
+- **Task result/history:** A rejected approval is recorded as a task-history note and does not itself fail the task. If the model's final text does not mention it, the task result receives a factual note that the user rejected the requested action and it was not executed.
+- **Provider diagnostics:** Include upstream response bodies in provider error text only after secret redaction, capped at 500 characters. This retains enough information to diagnose HTTP 400 errors without returning the configured API key.
+- **Reason:** OpenAI-compatible APIs require a result paired to every assistant tool call. Mastra owns the suspended run and correctly constructs the result when given the original ID and decline context; keeping the existing session path avoids rewriting its conversation state.
 
 ## 2026-11-28: Select OpenAI-compatible endpoint defaults explicitly
 

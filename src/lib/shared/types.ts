@@ -183,7 +183,7 @@ export interface ModelOption {
 
 export interface AppStatus {
   mock: boolean;
-  keys: { nebius: boolean; openAICompatible?: boolean; tavily: boolean; jev: boolean; browserbase: boolean; composio: boolean };
+  keys: { nebius: boolean; openAICompatible?: boolean; googleGenerativeAI?: boolean; tavily: boolean; jev: boolean; browserbase: boolean; composio: boolean };
   dataDir: string;
   modelDefaults?: { providerId: string; modelId: string; fallbackModelId?: string };
 }

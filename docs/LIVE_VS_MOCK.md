@@ -1,5 +1,9 @@
 # LIVE vs MOCK
 
+## Gemini native tool-call routing (2026-12-01)
+
+When `OPENAI_COMPATIBLE_BASE_URL` is Google's `generativelanguage.googleapis.com/.../openai/` endpoint, the configured model ID is routed through Mastra's native Google adapter so Gemini 3 thought signatures survive tool-call follow-up requests. This route requires `GOOGLE_GENERATIVE_AI_API_KEY`; `OPENAI_COMPATIBLE_API_KEY` is not used as a replacement. The key's presence enables the LIVE route, but no live Google call was verified here. Injected strict fake-provider tests are MOCK transport tests. Non-Google OpenAI-compatible endpoints continue through the existing adapter.
+
 ## OpenAI-compatible model defaults (2026-11-28)
 
 `OPENAI_COMPATIBLE_MODEL` and `OPENAI_COMPATIBLE_FALLBACK_MODEL` select the endpoint's primary and fallback model IDs. The `.env.example` values were selected for the configured Gemini-compatible endpoint; replace them for local Ollama or another service. Configured IDs are listed in the picker even if the endpoint's model catalog omits them. Provider errors surface their HTTP status and sanitized message; API keys are redacted. Automated tests exercise retry and fallback with a stubbed `fetch` (MOCK transport); they do not establish that any live provider works from this checkout.

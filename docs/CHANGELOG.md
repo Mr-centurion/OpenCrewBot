@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-01
+
+- Google Generative Language OpenAI-compatible URLs now route through Mastra's native Google model adapter, which round-trips Gemini 3 thought signatures for tool calls. Other OpenAI-compatible endpoints retain the existing adapter.
+- Added `GOOGLE_GENERATIVE_AI_API_KEY` as the required key for native Google routing, exposed its configured state in Settings, and sanitized Google HTTP error bodies before the SDK logger can emit them. Error formatting redacts both Google and OpenAI-compatible keys.
+- Added strict fake-provider coverage for signed tool-call follow-ups, generic endpoint compatibility, missing-signature errors, and key redaction. No live Google request was made.
+
 ## 2026-11-30
 
 - Improved Chief Planner instructions and validation to keep independent work parallel, ask once for a revised plan when three or more work tasks form a fully serial chain, and ensure a final consolidation task depends on every work task.
@@ -14,6 +20,11 @@
 
 - Added a minimal Goals view reachable from the sidebar, backed by the existing goal and task APIs. It creates and approves plans, cancels unfinished tasks, polls running plans, displays expandable outputs/errors and task history, accepts mid-run instructions, and shows the final or partial deliverable with the active LIVE/MOCK label.
 - Added client API wrappers for goal creation, retrieval, approval, instructions, task retrieval, and cancellation, with a focused dependency-label test.
+
+## 2026-12-01
+
+- Rejected tool approvals now resume Mastra with an explicit “not executed” reason so the next provider request contains a matching result for the original tool-call ID. Pending approvals do not trigger another model request, and task cancellation aborts rather than resuming the call.
+- Task history records rejected actions; a task can complete with its remaining work and reports the rejection when the model output does not. Added a strict fake-provider session test, task rejection/cancellation tests, and a test that provider HTTP 400 errors include redacted response text truncated to 500 characters.
 
 ## 2026-11-28
 

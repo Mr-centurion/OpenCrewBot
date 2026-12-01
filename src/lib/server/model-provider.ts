@@ -1,7 +1,7 @@
 import type { MastraModelConfig, OpenAICompatibleConfig } from "@mastra/core/llm";
 import type { ModelOption } from "@/lib/shared/types";
 import { normalizeOpenAICompatibleModelId } from "../shared/model-ids";
-import { keys } from "./config";
+import { isGoogleGenerativeLanguageEndpoint, keys } from "./config";
 import { createMockModel } from "./mock-model";
 
 export interface ModelSelection { providerId: string; modelId: string }
@@ -97,10 +97,16 @@ function escapeRegExp(value: string): string { return value.replace(/[.*+?^${}()
 
 /** Convert upstream errors to safe, status-bearing messages for chat and task state. */
 export function formatModelError(error: unknown): string {
-  const candidate = error as { message?: unknown; statusCode?: unknown; status?: unknown; response?: { status?: unknown } } | null;
+  const candidate = error as { message?: unknown; statusCode?: unknown; status?: unknown; responseBody?: unknown; responseText?: unknown;
+    response?: { status?: unknown; body?: unknown; responseBody?: unknown }; cause?: unknown } | null;
   const status = [candidate?.statusCode, candidate?.status, candidate?.response?.status].find((value) => Number.isInteger(Number(value)));
   let message = error instanceof Error ? error.message : String(error ?? "Unknown model provider error.");
   message = redactModelSecrets(message);
+  const rawBody = candidate?.responseBody ?? candidate?.responseText ?? candidate?.response?.responseBody ?? candidate?.response?.body;
+  if (rawBody !== undefined && rawBody !== null && rawBody !== "") {
+    const bodyText = typeof rawBody === "string" ? rawBody : JSON.stringify(rawBody);
+    message += ` Response body: ${redactModelSecrets(bodyText).slice(0, 500)}`;
+  }
   return status
     ? `Model provider returned HTTP ${Number(status)}: ${message}`
     : `Model provider request failed: ${message}`;
@@ -110,12 +116,36 @@ export function redactModelSecrets(input: string): string {
   let message = input;
   const apiKey = process.env.OPENAI_COMPATIBLE_API_KEY;
   if (apiKey) message = message.replace(new RegExp(escapeRegExp(apiKey), "g"), "[REDACTED]");
+  const googleApiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+  if (googleApiKey) message = message.replace(new RegExp(escapeRegExp(googleApiKey), "g"), "[REDACTED]");
   message = message
     .replace(/Bearer\s+\S+/gi, "Bearer [REDACTED]")
     .replace(/([?&](?:key|api[_-]?key|token)=)[^&\s]+/gi, "$1[REDACTED]")
     .replace(/\b(password|passwd|secret|api[_-]?key|token|authorization|credential)\s*[:=]\s*\S+/gi, "$1=[REDACTED]")
     .slice(0, 1200);
   return message;
+}
+
+type MarkedFetch = typeof fetch & { __opencrewbotGoogleFetchRedaction?: true };
+
+/** Keep raw Google error bodies from Mastra/AI SDK loggers; successful streams pass through untouched. */
+export function installGoogleErrorBodyRedaction(): void {
+  const currentFetch = globalThis.fetch as MarkedFetch;
+  if (currentFetch.__opencrewbotGoogleFetchRedaction) return;
+  const wrapped: MarkedFetch = async (input, init) => {
+    const response = await currentFetch(input, init);
+    const url = input instanceof Request ? input.url : String(input);
+    let isGoogleApi = false;
+    try { isGoogleApi = new URL(url).hostname === "generativelanguage.googleapis.com"; } catch { /* non-URL fetch input */ }
+    if (!isGoogleApi || response.ok) return response;
+    const body = redactModelSecrets(await response.text());
+    const headers = new Headers(response.headers);
+    headers.delete("content-length");
+    headers.delete("content-encoding");
+    return new Response(body, { status: response.status, statusText: response.statusText, headers });
+  };
+  Object.defineProperty(wrapped, "__opencrewbotGoogleFetchRedaction", { value: true });
+  globalThis.fetch = wrapped;
 }
 
 export const nebiusProvider: ModelProvider = {
@@ -144,6 +174,7 @@ export const openAICompatibleProvider: ModelProvider = {
       for (const option of configuredOptions) if (!byId.has(option.id)) byId.set(option.id, option);
       return [...byId.values()];
     };
+    if (isGoogleGenerativeLanguageEndpoint()) return mergeConfigured([]);
     if (!fresh && cached && Date.now() - cached.at < 60_000) return mergeConfigured(cached.models);
     try {
       const response = await fetch(`${baseUrl}/models`, {
@@ -165,6 +196,11 @@ export const openAICompatibleProvider: ModelProvider = {
   buildModel(modelId) {
     const baseURL = process.env.OPENAI_COMPATIBLE_BASE_URL?.replace(/\/$/, "");
     if (!baseURL) throw new Error("OpenAI-compatible provider is not configured: set OPENAI_COMPATIBLE_BASE_URL.");
+    if (isGoogleGenerativeLanguageEndpoint(baseURL)) {
+      if (!keys.googleGenerativeAI()) throw new Error("Google Gemini endpoint detected. Set GOOGLE_GENERATIVE_AI_API_KEY to use Mastra's native Google model adapter.");
+      installGoogleErrorBodyRedaction();
+      return `google/${normalizeOpenAICompatibleModelId(modelId)}`;
+    }
     const model: OpenAICompatibleConfig = {
       providerId: "openai-compatible",
       modelId: normalizeOpenAICompatibleModelId(modelId),
@@ -198,6 +234,10 @@ export async function buildModelFallbacks(primary: ModelSelection, fallbacks: re
   const configurationErrors: string[] = [];
   for (const selection of candidates) {
     const provider = getModelProvider(selection.providerId);
+    if (selection.providerId === "openai-compatible" && isGoogleGenerativeLanguageEndpoint() && !keys.googleGenerativeAI()) {
+      configurationErrors.push("Google Gemini endpoint detected. Set GOOGLE_GENERATIVE_AI_API_KEY to use Mastra's native Google model adapter.");
+      continue;
+    }
     if (!provider.isConfigured()) {
       configurationErrors.push(`${provider.label} is not configured.`);
       continue;

@@ -44,6 +44,7 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
             href="https://tokenfactory.nebius.com"
           />
           <KeyRow name="OpenAI-compatible endpoint" envVar="OPENAI_COMPATIBLE_BASE_URL" ok={Boolean(status?.keys.openAICompatible)} what="Local or hosted OpenAI-compatible chat API. Set OPENAI_COMPATIBLE_API_KEY too when the endpoint requires authentication." />
+          <KeyRow name="Google Gemini native adapter" envVar="GOOGLE_GENERATIVE_AI_API_KEY" ok={Boolean(status?.keys.googleGenerativeAI)} what="Required when the OpenAI-compatible base URL is Google's Gemini endpoint; native routing preserves Gemini tool-call signatures." href="https://aistudio.google.com/app/apikey" />
           <KeyRow name="Tavily" envVar="TAVILY_API_KEY" ok={Boolean(status?.keys.tavily)} what="Web search, page reading and site crawls." href="https://app.tavily.com" />
           <KeyRow
             name="Browserbase"
