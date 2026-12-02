@@ -6,7 +6,7 @@
 
 ### Your own team of AI bots, in one chat app.
 
-**An open-source alternative to Grok Bot, on open models. Each bot has its own model, tools, memory and cloud browser.**
+**An open-source, local multi-agent chat app. Each bot has its own routed model, tools, memory and optional cloud browser.**
 
 Built with [Mastra](https://mastra.ai) and [Nebius Token Factory](https://tokenfactory.nebius.com) · [Get started](#get-started) · [Overview](#overview) · [Architecture](#architecture) · [Features](#features) · [Data and privacy](#data-and-privacy)
 
@@ -16,7 +16,7 @@ Built with [Mastra](https://mastra.ai) and [Nebius Token Factory](https://tokenf
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 [![Built by Studio1 team](https://img.shields.io/badge/built%20by-Studio1%20team-ff6b1a)](https://studio1hq.com)
 
-Run OpenCrewBot on your own machine. Bring a Nebius Token Factory key for the models, and optionally Tavily, Browserbase and Jev keys for search, browsing and room routing. With no keys at all, it runs in mock mode so you can try the whole interface first.
+Run OpenCrewBot on your own machine. Configure a supported model provider and optional keys for search, browsing and room routing. With no model provider configured, it runs a scripted mock model. See [Known limitations](docs/KNOWN_LIMITATIONS.md) for what is not built or verified.
 
 </div>
 
@@ -36,15 +36,15 @@ _Ask, search, answer, remember. Scout searches the web with Tavily, answers with
 
 ## Overview
 
-OpenCrewBot treats AI as a messaging app. Every contact in the sidebar is a bot with its own persona, its own open-source model, its own tools and its own memory. Talk to one bot directly, or put several in a room and let them split the work.
+OpenCrewBot treats AI as a messaging app. Every contact in the sidebar is a bot with its own persona, routed model, tools and memory. Talk to one bot directly, or put several in a room and let them split the work.
 
 **A starting point, not a hosted product.** You run the app and bring your own keys. It's early: the [Features](#features) section says what's included and what has been verified so far.
 
 ### Bots
 
-Give each bot a name, a role, instructions, a model and a set of tools. Each reply shows its tokens and cost.
+Give each bot a name, a role, instructions, a model and a set of tools. Replies show token usage and an estimated cost when model pricing is known.
 
-**Choose the model from the bot's Details.** **Change** opens a model sheet with three suggested picks (fastest, best all-rounder, strongest) and every model in Nebius Token Factory's live catalog, with search, context size, tool support and price. A new model applies from the bot's next reply, with no restart. Automatic routing, where Jev picks a model for each message, is coming soon.
+**Choose the model from the bot's Details.** The model sheet supports Nebius catalog models and configured OpenAI-compatible model IDs. A new model applies from the bot's next reply. Per-message automatic model selection is not built.
 
 The details panel keeps a short summary of the bot, with the full editor one click away. Changes apply from the bot's next reply.
 
@@ -108,7 +108,7 @@ _Nothing happens until you choose. Staged example content._
 
 ### Connections
 
-Give bots access to Slack, GitHub, Gmail, Notion and the rest of your tools. Open **Connections** from the plug icon in the sidebar:
+Connection setup code exists for Composio apps and user-configured MCP servers. The requested live GitHub/Slack integrations through Composio and an MCP server have not been verified end to end; see [Known limitations](docs/KNOWN_LIMITATIONS.md). Open **Connections** from the plug icon in the sidebar:
 
 - **Apps via [Composio](https://composio.dev).** Click **Connect**, sign in on the app's own page, and come back. Composio handles each app's sign-in and tokens, with 1,000+ apps available through search.
 - **Your own MCP servers.** Add any remote MCP server by URL and token. There's a preset for GitHub's official server (`https://api.githubcopilot.com/mcp/`, with a personal access token). **Add and test** connects straight away and reports how many tools it offers.
@@ -123,38 +123,30 @@ OpenCrewBot doesn't build its own agent loop. Each bot gets a Mastra [`AgentCont
 
 ![Diagram](/public/image.png)
 
-All keys stay on the server. Without a Nebius key, bots run on a scripted mock model that streams replies and calls the real tools, so every part of the interface can be tried before you connect anything.
+Keys stay on the server. Without a configured live model provider, bots run on a scripted mock model that streams replies and can call locally available tools.
 
 ## Get started
 
-Use **Node.js 22.13 or newer** (developed on 24) and **pnpm**:
+Use **Node.js 22.13 or newer** and the repository's package manager:
 
 ```sh
-git clone https://github.com/Studio1-OSS/OpenCrewBot.git
-cd OpenCrewBot
 pnpm install
-cp .env.example .env
-pnpm dev
+./node_modules/.bin/next dev
 ```
 
-Open **http://localhost:3000**. On first run OpenCrewBot creates three bots (Scout for research, Quill for writing, Atlas for planning) and a room called Studio.
+Run the tests with:
 
-Add your keys to `.env`, then restart `pnpm dev`. Every key is optional:
+```sh
+./node_modules/.bin/vitest run
+```
 
-| Variable | What it turns on |
-| --- | --- |
-| `NEBIUS_API_KEY` | Real models from [Nebius Token Factory](https://tokenfactory.nebius.com). Without it, bots use the mock model. |
-| `TAVILY_API_KEY` | Web search, page reading and site crawls. |
-| `BROWSERBASE_API_KEY` | Cloud browsers for bots with the Browser tool. |
-| `BROWSERBASE_PROJECT_ID` | Optional. Inferred from the key when empty. |
-| `BROWSERBASE_SESSION_MINUTES` | Optional cap on one browser session (default 15). |
-| `COMPOSIO_API_KEY` | Connected apps (Slack, GitHub, Gmail, Notion and more) through [Composio](https://platform.composio.dev). |
-| `TYPESAFE_API_KEY` | Jev routing in Auto rooms. Without it, the room's lead answers. |
-| `JEV_MODEL` | Jev model id (default `jev-latest`). |
-| `OPENCREWBOT_DATA_DIR` | Where data lives (default `./data`). |
-| `OPENCREWBOT_ALLOWED_HOSTS` | Extra host names the API answers to, comma-separated. Only for deliberate setups behind your own sign-in. |
+Open **http://localhost:3000**. First-run setup creates Scout, Quill and Atlas with the Studio room, then loads additional seeded agent profiles from `agents/`.
 
-**No keys yet?** Try these in a bot's chat in mock mode:
+Environment variable names supported by this checkout (values intentionally omitted):
+
+`NEBIUS_API_KEY`, `OPENAI_COMPATIBLE_BASE_URL`, `OPENAI_COMPATIBLE_API_KEY`, `OPENAI_COMPATIBLE_MODEL`, `OPENAI_COMPATIBLE_FALLBACK_MODEL`, `GOOGLE_GENERATIVE_AI_API_KEY`, `TAVILY_API_KEY`, `BROWSERBASE_API_KEY`, `BROWSERBASE_PROJECT_ID`, `BROWSERBASE_SESSION_MINUTES`, `COMPOSIO_API_KEY`, `TYPESAFE_API_KEY`, `JEV_MODEL`, `OPENCREWBOT_DATA_DIR`, `OPENCREWBOT_ALLOWED_HOSTS`, `OPENCREWBOT_TASK_CONCURRENCY`.
+
+**No live model provider configured?** Try these in a bot's chat in mock mode:
 
 - `remember that I like short answers` calls the memory tool and writes to `MEMORY.md`.
 - `ask me something` shows a question card and resumes when you answer.
@@ -165,7 +157,7 @@ Add your keys to `.env`, then restart `pnpm dev`. Every key is optional:
 
 Bots, rooms and the chat transcript are stored in SQLite at `data/opencrewbot.db`. Mastra keeps each bot's model-side thread history in `data/mastra.db`. Each bot's memory is `data/workspaces/<botId>/MEMORY.md`. Nothing leaves your machine except calls to the services you configure:
 
-- **Nebius Token Factory** receives each bot's system prompt (including its `MEMORY.md`), the conversation, and tool results.
+- **The configured model provider** (Nebius Token Factory, Google's Generative Language API, or another OpenAI-compatible endpoint) receives each bot's system prompt (including its `MEMORY.md`), the conversation, and tool results.
 - **Tavily** receives search queries and the URLs a bot reads or crawls.
 - **Browserbase** runs the cloud browser, so it sees the pages a bot visits and anything typed into them. Sessions are released when a bot is reset or deleted, and expire after `BROWSERBASE_SESSION_MINUTES`.
 - **Jev** receives the room name, member names and descriptions, the last few room messages and the new message, when an Auto room has no @mention.
@@ -181,8 +173,8 @@ It assumes one local owner and has no sign-in. To keep it that way, `pnpm dev` a
 | Area | Included |
 | --- | --- |
 | Bots | Name, role, instructions, color, model, tools and approval level per bot; pin, search, unread counts, live typing status |
-| Models | Model sheet with suggested picks, search and the live Token Factory catalog; switch without a restart; tokens and cost on every reply |
-| Connections | Composio apps with one-click sign-in, your own MCP servers (GitHub preset), per-bot access, approval for actions |
+| Models | Nebius catalog and configured OpenAI-compatible model IDs; switch without a restart; token usage and estimated/unknown cost |
+| Connections | Composio and MCP connector setup code is present; requested live integrations are not verified end to end |
 | Chat | Streaming Markdown, reasoning, tool steps with sources, Stop, and messages queued while a bot is busy |
 | Rooms | @mentions, `@everyone`, Auto routing with Jev, Lead and Everyone modes, bot-to-bot hand-offs |
 | Memory | One `MEMORY.md` per bot, loaded every turn, editable in the app, with secret redaction |
@@ -191,7 +183,16 @@ It assumes one local owner and has no sign-in. To keep it that way, `pnpm dev` a
 | Code mode | Multi-tool TypeScript in a QuickJS sandbox with no filesystem or network access |
 | Mock mode | A scripted model that exercises the real tools, approvals and streaming without any keys |
 
-**What's been verified.** On October 13 and 14, 2026, these were tested locally with the mock model: streaming, tool calls, memory writes, approvals (Allow, Deny, and Stop while waiting), question cards, room @mentions and hand-offs, restart recovery, and the production build. The Browserbase path was tested by driving a local Chrome over the same CDP connection. MCP servers were tested against DeepWiki's public server (add, test, and loading its tools into a bot). The live model list comes from Token Factory, and Mastra's router was checked to accept every model on it. **Still to verify with live services:** Composio sign-in and app actions, Browserbase sessions, Jev routing, and how reliably each open model calls tools.
+**Verification status.** Earlier local MOCK checks and connector experiments are historical results, not a guarantee for this checkout. Current automated checks cover the mock model, provider fallbacks, task engine, planner fakes and permission behavior. A supplied live goal run produced a partial answer after its summary task timed out. Live Google tool execution and the requested live GitHub/Slack/MCP integrations remain unverified. See [Known limitations](docs/KNOWN_LIMITATIONS.md) and [LIVE vs MOCK](docs/LIVE_VS_MOCK.md).
+
+## Status
+
+This is an early local application, not a finished 2.0 workforce. The permission gate, model routing, persistent Markdown memory, SQLite task engine, goal planner, skills and seeded agent profiles exist. The scheduler and natural-language agent factory are **NOT BUILT**; most planned UI screens and five of seven planned demos are also **NOT BUILT**. Browser permission behavior and several live integrations are **UNVERIFIED**.
+
+- [Known limitations](docs/KNOWN_LIMITATIONS.md)
+- [LIVE vs MOCK](docs/LIVE_VS_MOCK.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Cost and usage](docs/COST.md)
 
 ### Extending it
 
@@ -209,7 +210,7 @@ It assumes one local owner and has no sign-in. To keep it that way, `pnpm dev` a
 - `src/lib/server/rooms.ts` and `jev.ts`: room routing, catch-up context and hand-offs.
 - `src/lib/server/memory-files.ts`: `MEMORY.md` reads, writes, edits and redaction.
 - `src/lib/server/browserbase.ts`: creates, announces and releases each bot's Browserbase session.
-- `src/lib/server/mock-model.ts`: the scripted model used without a Nebius key.
+- `src/lib/server/mock-model.ts`: the scripted model used without a configured live model provider.
 - `src/components/`: the chat interface. `src/lib/client/store.ts` folds server events into state.
 
 ## Contributing
